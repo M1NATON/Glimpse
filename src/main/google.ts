@@ -8,6 +8,8 @@ const EXTRACT = fs.readFileSync(path.join(__dirname, "..", "page", "extract.js")
 const POLL_MS = 350
 const STABLE_TICKS = 6
 const TIMEOUT_MS = 60000
+// The page rests this long after the bar is hidden; then it is dropped and comes back on demand.
+const REST_MS = 5 * 60 * 1000
 
 export function aiUrl(query: string, language: string) {
   const url = new URL("https://www.google.com/search")
@@ -34,6 +36,7 @@ export class GoogleSession extends EventEmitter<Events> {
   private started = false
   private language = "auto"
   private timer: NodeJS.Timeout | undefined
+  private restTimer: NodeJS.Timeout | undefined
   private ticking = false
   private awaitTurns = 1
   private lastKey = ""
@@ -92,6 +95,20 @@ export class GoogleSession extends EventEmitter<Events> {
   warmUp() {
     const win = this.ensureWindow()
     if (!win.webContents.getURL()) win.loadURL("https://www.google.com/")
+  }
+
+  // The bar is shown again: the page stays, and loads while the question is typed.
+  wake() {
+    clearTimeout(this.restTimer)
+    this.warmUp()
+  }
+
+  // The bar is hidden: after a pause the page goes, unless a question or a captcha still needs it.
+  rest() {
+    clearTimeout(this.restTimer)
+    this.restTimer = setTimeout(() => {
+      if (!this.busy && !this.captcha) this.drop()
+    }, REST_MS)
   }
 
   reset() {
@@ -158,6 +175,7 @@ export class GoogleSession extends EventEmitter<Events> {
 
   destroy() {
     this.stop()
+    clearTimeout(this.restTimer)
     if (this.win && !this.win.isDestroyed()) this.win.destroy()
   }
 
@@ -225,6 +243,12 @@ export class GoogleSession extends EventEmitter<Events> {
     this.busy = false
     this.lastResult = null
     this.emit("error", { code, detail })
+  }
+
+  // The page takes most of Glimpse's memory; its window comes back with the next question.
+  private drop() {
+    this.reset()
+    this.win?.destroy()
   }
 }
 

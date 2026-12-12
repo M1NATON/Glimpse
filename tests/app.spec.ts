@@ -19,8 +19,8 @@ const savedChat = {
   ],
 }
 
-async function launch() {
-  app = await electron.launch({ args: [root, `--user-data-dir=${dataDir}`, "--force-device-scale-factor=1"] })
+async function launch(...extra: string[]) {
+  app = await electron.launch({ args: [root, `--user-data-dir=${dataDir}`, "--force-device-scale-factor=1", ...extra] })
   page = await app.firstWindow()
   await expect(page.locator("#input")).toBeVisible()
 }
@@ -36,6 +36,18 @@ async function secondLaunch() {
 }
 
 const isVisible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.title === "Glimpse")!.isVisible())
+
+// The hidden window with Google's page is the one that is not just "Glimpse".
+const googleWindows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.title !== "Glimpse").length)
+const googleUrl = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.title !== "Glimpse")?.webContents.getURL() ?? "")
+
+// The Google page rests five minutes after the bar is hidden, longer than a test can wait.
+// Timers that long in the main process are hurried here; no other timer in Glimpse lasts a minute.
+const hurryLongTimers = (ms = 300) =>
+  app.evaluate((_electron, ms) => {
+    const set = globalThis.setTimeout
+    globalThis.setTimeout = ((handler: () => void, delay?: number, ...rest: unknown[]) => set(handler, delay && delay >= 60_000 ? ms : delay, ...rest)) as typeof setTimeout
+  }, ms)
 
 test.beforeEach(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "glimpse-test-"))
@@ -78,6 +90,41 @@ test("closing the window hides it and the shortcut brings it back", async () => 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.title === "Glimpse")!.close())
   await expect.poll(isVisible).toBe(false)
   await secondLaunch()
+})
+
+test("the Google page is not opened before the bar is shown", async () => {
+  await app.close()
+  await launch("--hidden")
+  expect(await googleWindows()).toBe(0)
+  await secondLaunch()
+  await expect.poll(googleWindows).toBe(1)
+})
+
+test("the Google page is dropped after the bar has been hidden for a while", async () => {
+  await hurryLongTimers()
+  await page.keyboard.press("Escape")
+  await expect.poll(isVisible).toBe(false)
+  await expect.poll(googleWindows).toBe(0)
+})
+
+test("showing the bar again before the pause ends keeps the Google page", async () => {
+  await hurryLongTimers(3000)
+  await page.keyboard.press("Escape")
+  await secondLaunch()
+  await page.waitForTimeout(4000)
+  expect(await googleWindows()).toBe(1)
+})
+
+// The question must not reach Google: its session's requests are blocked, so only the opening is checked.
+test("a question after the page was dropped opens it again", async () => {
+  await app.evaluate(({ session }) => {
+    session.fromPartition("persist:google").webRequest.onBeforeRequest((_details, callback) => callback({ cancel: true }))
+  })
+  await hurryLongTimers()
+  await page.keyboard.press("Escape")
+  await expect.poll(googleWindows).toBe(0)
+  await page.evaluate(() => window.glimpse.ask("hello"))
+  await expect.poll(googleUrl).toContain("udm=50")
 })
 
 test("settings are saved and survive a restart", async () => {

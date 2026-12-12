@@ -42,6 +42,7 @@ The bar grows into a chat when the answer arrives. Ask follow-ups in the same co
 - Five themes (Glass, Midnight, Paper, Mono, Forest), accent color, opacity, corners, font, size
 - Chat history with search
 - Global shortcut, tray icon, start at login
+- Light in the background: five minutes after the window is hidden, the Google page is closed and reopened when needed; a chat continued after that starts afresh with Google
 - Updates itself on Windows and Linux (AppImage); on macOS it tells you when a new version is out
 - English and Russian interface
 

@@ -63,7 +63,6 @@ function start() {
   createTray()
   applySettings(settings.get())
   wireGoogle()
-  google.warmUp()
   // macOS ignores login item args, so a login launch is recognised by the system flag instead.
   const atLogin = isMac && app.getLoginItemSettings().wasOpenedAtLogin
   if (!process.argv.includes("--hidden") && !atLogin) show()
@@ -255,6 +254,8 @@ function show(view?: View) {
   if (!win.isVisible()) placeWindow(expanded ? settings.get().height : COMPACT_HEIGHT)
   // Without a dock icon the app is not active on macOS, so the window would show without keyboard focus.
   if (isMac) app.focus({ steal: true })
+  // The Google page loads while the question is typed; hidden, it is dropped again (see hide()).
+  google.wake()
   win.show()
   win.focus()
   win.webContents.send("shown", view ?? null)
@@ -262,6 +263,7 @@ function show(view?: View) {
 
 function hide() {
   if (win?.isVisible()) win.hide()
+  google.rest()
 }
 
 // Each open from the shortcut starts a fresh chat; past chats stay in History.
