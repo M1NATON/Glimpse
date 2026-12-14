@@ -5,6 +5,7 @@ import path from "node:path"
 import type { Answer, Block, ErrorCode, PageResult } from "../shared/types"
 
 const EXTRACT = fs.readFileSync(path.join(__dirname, "..", "page", "extract.js"), "utf8")
+const configuredSessions = new WeakSet<Electron.Session>()
 const POLL_MS = 350
 const QUIET_MS = 1400
 const TIMEOUT_MS = 60000
@@ -44,7 +45,6 @@ export class GoogleSession extends EventEmitter<Events> {
   private startedAt = 0
   private scans = 0
   private changedAt = 0
-  private sessionConfigured = false
   private deadline: NodeJS.Timeout | undefined
   private question = ""
   private withImage = false
@@ -55,11 +55,11 @@ export class GoogleSession extends EventEmitter<Events> {
     if (this.win && !this.win.isDestroyed()) return this.win
     // Report the Chromium engine as it is, without Electron's app-specific tokens.
     const google = session.fromPartition("persist:google")
-    if (!this.sessionConfigured) {
+    if (!configuredSessions.has(google)) {
       google.setUserAgent(app.userAgentFallback.replace(/ (Electron|glimpse|Glimpse)\/\S+/g, ""))
       google.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
       google.on("will-download", (event) => event.preventDefault())
-      this.sessionConfigured = true
+      configuredSessions.add(google)
     }
     const win = new BrowserWindow({
       show: false,
@@ -236,7 +236,8 @@ export class GoogleSession extends EventEmitter<Events> {
     if (!this.busy || this.ticking || !this.win) return
     const generation = this.generation
     const contents = this.win.webContents
-    if (contents.isLoading()) return
+    // Subframes may keep loading after the answer is ready.
+    if (contents.isLoadingMainFrame()) return
     this.ticking = true
     const confirm = !!this.lastResult && Date.now() - this.changedAt >= QUIET_MS
     const result: PageResult | null = await contents
@@ -264,10 +265,11 @@ export class GoogleSession extends EventEmitter<Events> {
     this.scans++
     const key = result.md + JSON.stringify(result.sources)
     if (key !== this.lastKey) {
-      this.lastKey = key
       this.changedAt = Date.now()
       // With an uploaded image Google shows that same image again in the answer; leave its pictures out.
       const blocks = withoutEcho(safeParse(result.md), this.question).filter((block) => !this.withImage || block.k !== "images")
+      if (!blocks.length) return
+      this.lastKey = key
       if (!this.lastResult) this.trace("first-fragment")
       this.lastResult = { blocks, sources: result.sources }
       this.emit("update", this.lastResult)

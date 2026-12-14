@@ -78,7 +78,8 @@ for (const node of [chatView, messagesNode, $("answer-actions")]) layoutObserver
 let editDraft: string | null = null
 let expandedNow = false
 let attachment: Attachment | null = null
-let pendingUpdate: UpdateState | null = null
+let pendingUpdate: Extract<UpdateState, {state: 'ready' | 'available'}> | null = null
+let updateStatus: UpdateState | null = null
 
 const mod = (event: KeyboardEvent) => (platform === "darwin" ? event.metaKey : event.ctrlKey)
 
@@ -531,14 +532,43 @@ messagesNode.addEventListener("click", (event) => {
 // ---------- updates ----------
 
 function showUpdate(update: UpdateState) {
+  updateStatus = update
+  refreshUpdateStatus()
+  const node = $('update')
+  if (update.state !== 'ready' && update.state !== 'available') {
+    node.hidden = update.state !== 'downloading'
+    if (update.state === 'downloading') node.textContent = downloadLabel(update)
+    return
+  }
   pendingUpdate = update
   updateChrome()
-  const node = $("update")
   node.hidden = false
   const ready = update.state === "ready"
   const button = el("button", "button primary", ready ? t.restart : t.download)
   button.addEventListener("click", () => api.installUpdate())
   node.replaceChildren(el("span", "", ready ? t.updateReady(update.version) : t.updateAvailable(update.version)), button)
+}
+
+function downloadLabel(update: Extract<UpdateState, {state: 'downloading'}>) {
+  return `${t.downloading} Glimpse ${update.version}` + (update.percent === null ? '…' : ` · ${update.percent}%`)
+}
+
+function refreshUpdateStatus() {
+  const state = updateStatus
+  const status = document.getElementById('update-status')
+  if (!status || !state) return
+  const check = $<HTMLButtonElement>('check-updates')
+  check.disabled = state.state === 'checking' || state.state === 'downloading'
+  check.hidden = state.state === 'ready' || state.state === 'available'
+  if (state.state === 'downloading') {
+    const progress = el('progress')
+    progress.max = 100
+    if (state.percent !== null) progress.value = state.percent
+    progress.setAttribute('aria-label', t.downloading)
+    status.replaceChildren(downloadLabel(state), progress)
+  } else if (state.state === 'ready') status.textContent = t.updateReady(state.version)
+  else if (state.state === 'available') status.textContent = t.updateAvailable(state.version)
+  else status.textContent = t[state.state]
 }
 
 // ---------- history ----------
@@ -691,6 +721,7 @@ const settingsContext = (): SettingsContext => ({
   settings,
   platform,
   homepage,
+  version: init.version,
   reset: async () => receiveSettings(await api.resetSettings()),
 })
 
@@ -698,6 +729,7 @@ function drawSettings() {
   const node = $("view-settings")
   const scroll = node.scrollTop
   buildSettings(node, settingsContext(), updateSettings)
+  refreshUpdateStatus()
   node.scrollTop = scroll
 }
 
@@ -714,6 +746,7 @@ function receiveSettings(next: ShownSettings) {
   if (languageChanged) {
     useStrings(next.uiLanguage)
     relabel()
+    if (updateStatus) showUpdate(updateStatus)
     messagesNode.replaceChildren()
     rendered = []
     renderChat()

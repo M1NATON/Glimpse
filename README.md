@@ -76,9 +76,15 @@ Download the file for your system from [Releases](../../releases/latest):
 If Google asks you to confirm you are not a robot, Glimpse shows the Google page:
 pass the check once and the answer continues.
 
-### Quick actions in 0.7.0
+### Quick Peek and updates in 0.7.1
 
-Click the swift icon in the question bar or press `Ctrl+Alt+G` to work with selected text in Glimpse. Paste text from other apps manually. Type `/` to browse actions, then press Tab to choose a suggestion. `/translate`, `/explain`, `/fix`, `/summary`, `/code`, `/rewrite`, `/compare`, `/email`, `/check`, `/ocr` and `/error` prepare editable drafts. Review and press Enter to send. `/new` starts a chat and `/clear` requests confirmation. Configure shortcuts and add templates such as `/review Review {text}` in Settings.
+`Ctrl+Alt+G` opens a short answer window by the pointer. Review the selection and press Enter to send it to Google. Esc closes the window. External selection depends on Windows accessibility support or Linux primary selection. Paste manually if needed. Quick answers stay out of local chat history.
+
+**Settings → About** shows the installed version, a manual update check and download progress on Windows and Linux AppImage. Restart after verification to install. On macOS, open the release page to download the update.
+
+### Quick actions
+
+Click the swift icon in the question bar to work with selected text in Glimpse. Paste text from other apps manually. Type `/` to browse actions, then press Tab to choose a suggestion. `/translate`, `/explain`, `/fix`, `/summary`, `/code`, `/rewrite`, `/compare`, `/email`, `/check`, `/ocr` and `/error` prepare editable drafts. Review and press Enter to send. `/new` starts a chat and `/clear` requests confirmation. Configure shortcuts and add templates such as `/review Review {text}` in Settings.
 
 Press `Ctrl+Alt+S` for a screenshot or choose a window in Quick actions. Drag on the preview to crop, blur, highlight or draw an arrow. Drop 2–4 images for a single comparison collage. Crop sensitive content out before attaching. Google receives the image when you send the question.
 

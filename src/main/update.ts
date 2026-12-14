@@ -1,6 +1,7 @@
 import { app, net } from "electron"
 import { spawn } from "node:child_process"
 import crypto from "node:crypto"
+import { pipeline } from 'node:stream/promises'
 import fs from "node:fs"
 import path from "node:path"
 
@@ -9,6 +10,7 @@ import path from "node:path"
 
 interface Asset {
   name: string
+  size: number
   digest: string | null
   browser_download_url: string
 }
@@ -16,6 +18,7 @@ interface Asset {
 interface Release {
   tag_name: string
   draft: boolean
+  prerelease: boolean
   html_url: string
   assets: Asset[]
 }
@@ -58,37 +61,44 @@ function installerFor(assets: Asset[]) {
 export async function findUpdate(repo: string): Promise<Found | null> {
   const response = await net.fetch(`https://api.github.com/repos/${repo}/releases?per_page=10`, {
     headers: { Accept: "application/vnd.github+json" },
+    cache: 'no-store', signal: AbortSignal.timeout(15000),
   })
-  if (!response.ok) return null
+  if (!response.ok) throw new Error(`GitHub HTTP ${response.status}`)
   const releases = (await response.json()) as Release[]
   const newest = releases
-    .filter((release) => !release.draft && isNewer(release.tag_name, app.getVersion()))
+    .filter((release) => !release.draft && !release.prerelease && isNewer(release.tag_name, app.getVersion()))
     .sort((a, b) => (isNewer(a.tag_name, b.tag_name) ? -1 : 1))[0]
   const asset = newest && installerFor(newest.assets)
-  return newest && asset ? { version: newest.tag_name.replace(/^v/, ""), page: newest.html_url, asset } : null
+  if (!newest) return null
+  if (!asset) throw new Error('Missing installer')
+  return { version: newest.tag_name.replace(/^v/, ''), page: newest.html_url, asset }
 }
 
 // Downloads the installer and checks it against the SHA-256 GitHub reports; nothing unverified is kept.
-export async function download(asset: Asset) {
+export async function download(asset: Asset, progress: (percent: number) => void) {
   const expected = /^sha256:([0-9a-f]{64})$/.exec(asset.digest ?? "")?.[1]
   if (!expected) throw new Error("no checksum")
-  const response = await net.fetch(asset.browser_download_url)
+  const response = await net.fetch(asset.browser_download_url, { signal: AbortSignal.timeout(15 * 60_000) })
   if (!response.ok || !response.body) throw new Error(`download failed: ${response.status}`)
   // A fresh private folder: a fixed name in a shared /tmp could be planted by another user.
   const file = path.join(fs.mkdtempSync(path.join(app.getPath("temp"), "glimpse-update-")), asset.name)
   const hash = crypto.createHash("sha256")
-  const out = fs.createWriteStream(file)
+  const total = asset.size || Number(response.headers.get('content-length'))
+  let received = 0, last = -1
   try {
-    for await (const chunk of response.body) {
-      hash.update(chunk)
-      if (!out.write(chunk)) await new Promise<void>((resolve) => out.once("drain", () => resolve()))
-    }
-    await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())))
+    await pipeline(response.body, async function* (chunks) {
+      for await (const chunk of chunks) {
+        hash.update(chunk)
+        received += chunk.byteLength
+        const percent = total > 0 ? Math.min(99, Math.floor(100 * received / total)) : -1
+        if (percent > last) progress(last = percent)
+        yield chunk
+      }
+    }, fs.createWriteStream(file))
     if (hash.digest("hex") !== expected) throw new Error("checksum mismatch")
     return file
   } catch (error) {
-    out.destroy()
-    fs.rmSync(file, { force: true })
+    fs.rmSync(path.dirname(file), { recursive: true, force: true })
     throw error
   }
 }

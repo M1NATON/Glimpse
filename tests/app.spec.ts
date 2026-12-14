@@ -73,6 +73,71 @@ test.afterEach(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true })
 })
 
+test('quick peek previews a synthetic selection and answers outside the main chat', async () => {
+  const opened = app.waitForEvent('window')
+  await app.evaluate(async ({app, session}) => {
+    session.fromPartition('persist:google').protocol.handle('https', () => new Response('<div data-scope-id="turn"><p>Short answer</p></div>', {headers:{'Content-Type':'text/html'}}))
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json')
+    const {openQuick} = load('./out/main/quick.js')
+    await openQuick(null, {uiLanguage:'en',language:'en'}, 'Example selection')
+  })
+  const popup = await opened
+  await expect(popup.locator('textarea')).toHaveValue(/Example selection/)
+  expect(await googleWindows()).toBe(1)
+  await popup.locator('textarea').press('Enter')
+  await expect(popup.locator('output')).toHaveText('Short answer')
+  await expect(popup.locator('#send')).toHaveText('Edit')
+  await expect(page.locator('.question')).toHaveCount(0)
+  await popup.keyboard.down('Escape').catch(error => { if (!popup.isClosed()) throw error })
+  await expect.poll(googleWindows).toBe(0)
+})
+
+test('update download measures bytes and rejects a checksum mismatch', async () => {
+  const results = await app.evaluate(async ({app, net}, dir) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json')
+    const {download} = load('./out/main/update.js')
+    const digest = process.getBuiltinModule('crypto').createHash('sha256').update('abcd').digest('hex')
+    app.setPath('temp', dir)
+    net.fetch = async () => new Response(new ReadableStream({start(c) {
+      c.enqueue(Buffer.from('ab')); c.enqueue(Buffer.from('cd')); c.close()
+    }}))
+    const asset = {size:4, name:'sample.bin', digest:'sha256:' + digest, browser_download_url:'https://example.invalid/sample'}
+    const progress: number[] = []
+    await download(asset, (n:number) => progress.push(n))
+    asset.digest = 'sha256:' + '0'.repeat(64)
+    const rejected = await download(asset, () => {}).then(() => false, (e:Error) => e.message === 'checksum mismatch')
+    return {progress, rejected}
+  }, dataDir)
+  expect(results).toEqual({progress:[50,99], rejected:true})
+})
+
+test('settings check updates, retry and show download progress without losing edits', async () => {
+  await app.evaluate(({net}) => {
+    let failed = false
+    net.fetch = async () => {
+      if (failed) return Response.json([])
+      failed = true
+      return new Response('', {status: 503})
+    }
+  })
+  await page.keyboard.press('Control+,')
+  const check = page.locator('#check-updates')
+  const status = page.locator('#update-status')
+  await expect(check.locator('..')).toContainText(await app.evaluate(({app}) => app.getVersion()))
+  await check.click()
+  await expect(status).toContainText('Could not check')
+  await check.click()
+  await expect(status).toContainText('up to date')
+  await page.locator('#templates').fill('/test unsaved')
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0]!.webContents.send('update', {state:'downloading', version:'1.0.0', percent:42}))
+  await expect(status).toContainText('42%')
+  await expect(status.locator('progress')).toHaveAttribute('value','42')
+  await expect(check).toBeDisabled()
+  await expect(page.locator('#templates')).toHaveValue('/test unsaved')
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0]!.webContents.send('update', {state:'ready', version:'1.0.0'}))
+  await expect(page.locator('#update button')).toHaveText('Restart')
+})
+
 test('quick actions preview selected text and custom templates without sending', async () => {
   const input = page.locator('#input')
   await input.fill('/fix hello')
@@ -674,6 +739,29 @@ test("a crashed answer page releases the chat and can be recreated", async () =>
   await page.keyboard.press('Control+N')
   await submitQuestion(1)
   await expect(page.locator('.answer')).toHaveText('Answer 1')
+})
+
+test('photo follow-up accepts an image-only reused turn and releases the next question', async () => {
+  await localConversation(`
+    const turn = document.querySelector('[data-scope-id=turn]')
+    send.disabled = false
+    send.onclick = () => {
+      if (box.value === 'фото') {
+        const canvas = document.createElement('canvas')
+        const photo = new Image()
+        photo.src = canvas.toDataURL()
+        turn.replaceChildren(photo)
+      } else turn.textContent = 'Next answer'
+      box.value = ''
+    }
+  `)
+  await page.locator('#input').fill('фото')
+  await page.locator('#input').press('Enter')
+  await expect(page.locator('.gallery img')).toHaveCount(1)
+  await expect(page.locator('#card')).not.toHaveClass(/busy/)
+  await submitQuestion(3)
+  await expect(page.locator('.answer').last()).toHaveText('Next answer')
+  await expect(page.locator('#card')).not.toHaveClass(/busy/)
 })
 
 test("ten consecutive questions wait for Send and handle replaced turns", async () => {

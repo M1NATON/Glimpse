@@ -8,6 +8,7 @@ export interface SettingsContext {
   settings: ShownSettings
   platform: string
   homepage: string
+  version: string
   reset(): void
 }
 
@@ -164,7 +165,7 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
     }
     window.addEventListener("keydown", onKey, true)
   })
-  row(behavior, key === 'shortcut' ? t.shortcut : key === 'toolsShortcut' ? t.tools : t.capture, shortcut, s.shortcutOk ? (key === 'shortcut' ? t.shortcutNote : '') : t.shortcutBad)
+  row(behavior, key === 'shortcut' ? t.shortcut : key === 'toolsShortcut' ? t.quickTitle : t.capture, shortcut, s.shortcutOk ? (key === 'shortcut' ? t.shortcutNote : '') : t.shortcutBad)
   }
   row(behavior, t.uiLanguage, select("uiLanguage", { auto: t.languages.auto, en: "English", ru: "Русский" }))
   row(behavior, t.language, select("language", { auto: t.languages.auto, ...LANGUAGES }))
@@ -208,9 +209,17 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
   reset.addEventListener("click", () => context.reset())
   actions.append(clear, reset)
 
+  const about = section(t.about)
+  const info = group(about)
+  const check = Object.assign(el('button', 'button', t.checkUpdates), {id: 'check-updates'})
+  check.onclick = () => window.glimpse.checkUpdates()
+  row(info, `${t.version} · ${context.version}`, check)
+  const state = info.appendChild(el('div', 'row'))
+  state.id = 'update-status'
+  state.setAttribute('role', 'status')
   if (context.homepage) {
     const link = el("button", "button", t.source + " ↗")
     link.addEventListener("click", () => window.glimpse.openExternal(context.homepage))
-    section(t.about).appendChild(link)
+    about.appendChild(link)
   }
 }

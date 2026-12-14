@@ -1,7 +1,8 @@
 {
   "name": "glimpse",
   "productName": "Glimpse",
-  "version": "0.7.0",
+  "version": "0.7.1",
+  "homepage": "https://github.com/M1NATON/Glimpse",
   "description": "Google AI answers in a quick floating window, with follow-up questions.",
   "license": "MIT",
   "author": {
@@ -32,6 +33,8 @@
       "out/**/*.js",
       "out/ui/index.html",
       "out/ui/style.css",
+      "out/ui/quick.html",
+      "out/ui/quick.css",
       "out/ui/fonts/*",
       "build/icon.png",
       "build/icon.svg",

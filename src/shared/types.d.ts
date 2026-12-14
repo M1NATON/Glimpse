@@ -87,6 +87,7 @@ export interface InitData {
   chat: ShownChat
   platform: string
   homepage: string
+  version: string
   update: UpdateState | null
 }
 
@@ -96,7 +97,10 @@ export interface Attachment {
   thumb: string
 }
 
-export type UpdateState = { state: "ready"; version: string } | { state: "available"; version: string; url: string }
+export type UpdateState =
+  | { state: 'checking' | 'current' | 'checkFailed' | 'downloadFailed' }
+  | { state: 'downloading'; version: string; percent: number | null }
+  | { state: 'ready' | 'available'; version: string }
 
 export interface GlimpseApi {
   init(): Promise<InitData>
@@ -125,6 +129,7 @@ export interface GlimpseApi {
   onSettings(callback: (settings: ShownSettings) => void): () => void
   onShown(callback: (view: View | null) => void): () => void
   onUpdate(callback: (update: UpdateState) => void): () => void
+  checkUpdates(): void
   installUpdate(): void
   saveCode(text: string, extension: string): Promise<"saved" | "canceled" | "failed">
   copyImage(data: string): void

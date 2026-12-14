@@ -37,6 +37,7 @@ const api: GlimpseApi = {
   onSettings: listen("settings"),
   onShown: listen("shown"),
   onUpdate: listen("update"),
+  checkUpdates: () => ipcRenderer.send('check-updates'),
   installUpdate: () => ipcRenderer.send("install-update"),
   saveCode: (text, extension) => ipcRenderer.invoke("code:save", text, extension),
   copyImage: (data) => ipcRenderer.send("image:copy", data),

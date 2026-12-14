@@ -203,6 +203,10 @@ kbd {
 }
 .card.dropping { box-shadow: inset 0 0 0 2px var(--accent); }
 
+#update-status:empty { display: none; }
+#update-status { color: var(--ink-2); font-size: var(--t-caption); }
+#update-status progress { accent-color: var(--accent); flex: 1; }
+#check-updates:disabled { opacity: .6; cursor: wait; }
 /* Update notice: one quiet line under the top bar. */
 .update { display: none; align-items: center; justify-content: space-between; gap: 12px; margin: 0 16px 4px; padding: 6px 6px 6px 14px; border-radius: var(--r-inner); background: var(--fill); font-size: var(--t-caption); color: var(--ink-2); }
 .expanded .update:not([hidden]) { display: flex; }

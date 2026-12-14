@@ -7,7 +7,7 @@ interface Window {
   __askObserver?: MutationObserver
   __askGoogleSend(text: string): Promise<number>
   __askSendId?: number
-  __askPreviousTurn?: { node: HTMLElement; text: string }
+  __askPreviousTurn?: { node: HTMLElement; text: string; images: string[] }
   __askGoogleSendImage(text: string, dataUrl: string): Promise<number>
 }
 
@@ -24,11 +24,15 @@ window.__askGoogle = (latest, force) => {
   if (!force && observedTurn === root && performance.now() - lastScan < 1800) return { unchanged: true }
   observedTurn = undefined
   window.__askObserver?.disconnect()
-  if (!root.innerText.trim()) return { found: false }
-  // Some pages replace the last turn instead of appending one.
+  // A gallery can be the entire answer. Google can reuse the last turn in place.
   if (turns.length < latest) {
     const previous = window.__askPreviousTurn
-    if (turns.length !== latest - 1 || !previous || previous.node.isConnected || previous.text === root.innerText) return { found: false }
+    if (turns.length !== latest - 1 || !previous) return { found: false }
+    const current = root.innerText.trim()
+    const changedImage = [...root.querySelectorAll('img')].some(img =>
+      img.naturalWidth >= 150 && img.currentSrc.startsWith('data:image/') && !previous.images.includes(img.currentSrc))
+    if (!changedImage && (!current || previous.text === current || (previous.node === root &&
+      previous.text && (current.includes(previous.text) || previous.text.includes(current))))) return { found: false }
   }
 
   const expand = document.querySelector<HTMLElement>('[aria-controls="m-x-content"][aria-expanded="false"]')
@@ -150,7 +154,7 @@ window.__askGoogle = (latest, force) => {
     .filter((i) => i.naturalWidth >= 150 && i.getBoundingClientRect().width > 40 && /^data:image\/(jpeg|png|webp);base64,/.test(i.currentSrc))
     .slice(0, 4)
     .map((i) => ({ src: i.currentSrc, alt: plain(i.alt).trim() }))
-  if (images.length && blocks.length) blocks.splice(1, 0, { k: "images", items: images })
+  if (images.length) blocks.splice(1, 0, { k: "images", items: images })
 
   const byHref = new Map<string, string>()
   root.querySelectorAll<HTMLAnchorElement>("a[href][aria-label]").forEach((a) => {
@@ -182,7 +186,9 @@ window.__askGoogleSend = async (text) => {
   const turns = document.querySelectorAll<HTMLElement>('[data-scope-id="turn"]')
   const before = turns.length
   const last = turns[before - 1]
-  window.__askPreviousTurn = last ? { node: last, text: last.innerText } : undefined
+  window.__askPreviousTurn = last ? {
+    node: last, text: last.innerText.trim(), images: [...last.querySelectorAll('img')].map(img => img.currentSrc),
+  } : undefined
   const box = [...document.querySelectorAll("textarea")].find((t) => t.getClientRects().length > 0)
   if (!box) return -1
   box.focus()

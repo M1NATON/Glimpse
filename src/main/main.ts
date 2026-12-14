@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import type { Attachment, Chat, Message, Settings as SettingsValue, ShownSettings, UpdateState, View } from "../shared/types"
 import { GoogleSession, aiUrl } from "./google"
+import { openQuick, closeQuick } from './quick'
 import { History, Settings } from "./store"
 import { download, findUpdate, install, relaunch } from "./update"
 
@@ -28,7 +29,8 @@ let expanded = false
 let blurTimer: NodeJS.Timeout | undefined
 let dialogOpen = false
 let shortcutOk = true
-let update: { version: string; page: string; file?: string } | null = null
+let update: { page: string; file?: string } | null = null
+let updateState: UpdateState | null = null
 let chat: Chat & { saved: boolean }
 const google = new GoogleSession()
 
@@ -80,26 +82,38 @@ function start() {
 function watchUpdates() {
   const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/.exec(homepage())?.[1]
   if (!app.isPackaged || !repo || (isLinux && !process.env.APPIMAGE)) return
-  const check = async () => {
-    if (update) return
-    const found = await findUpdate(repo).catch(() => null)
-    if (!found) return
-    const file = isMac ? undefined : await download(found.asset).catch(() => undefined)
-    if (!isMac && !file) return
-    update = { version: found.version, page: found.page, file }
-    sendUpdate()
+  setTimeout(checkUpdates, 15_000)
+  setInterval(checkUpdates, UPDATE_EVERY)
+}
+
+function sendUpdate(state: UpdateState) {
+  updateState = state
+  win?.webContents.send('update', state)
+}
+
+async function checkUpdates() {
+  if (update || updateState?.state === 'checking' || updateState?.state === 'downloading') return
+  sendUpdate({state: 'checking'})
+  let downloading = false
+  try {
+    const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/.exec(homepage())?.[1]
+    if (!repo) throw new Error('Missing repository')
+    const found = await findUpdate(repo)
+    if (!found) return sendUpdate({state: 'current'})
+    const {version, page, asset} = found
+    if (!app.isPackaged || isMac || (isLinux && !process.env.APPIMAGE)) {
+      update = {page}
+      return sendUpdate({state: 'available', version})
+    }
+    downloading = true
+    const progress = (percent: number | null) => sendUpdate({state: 'downloading', version, percent})
+    progress(null)
+    const file = await download(asset, progress)
+    update = {page, file}
+    sendUpdate({state: 'ready', version})
+  } catch {
+    sendUpdate({state: downloading ? 'downloadFailed' : 'checkFailed'})
   }
-  setTimeout(check, 15_000)
-  setInterval(check, UPDATE_EVERY)
-}
-
-function updateState(): UpdateState | null {
-  if (!update) return null
-  return update.file ? { state: "ready", version: update.version } : { state: "available", version: update.version, url: update.page }
-}
-
-function sendUpdate() {
-  if (update) win?.webContents.send("update", updateState())
 }
 
 function installUpdate() {
@@ -325,7 +339,7 @@ function applySettings(s: SettingsValue): ShownSettings {
   if (!backgroundTest) {
     globalShortcut.unregisterAll()
     const main = registerShortcut(s.shortcut)
-    const tools = registerShortcut(s.toolsShortcut, () => show('tools'))
+    const tools = registerShortcut(s.toolsShortcut, () => openQuick(win, settings.get()))
     const capture = registerShortcut(s.captureShortcut, () => {
       show('tools')
       win?.webContents.send('capture-request')
@@ -423,8 +437,8 @@ ipcMain.handle("init", () => ({
   chat: { ...chat, busy: google.busy },
   platform: process.platform,
   homepage: homepage(),
-  // A reloaded UI gets a pending update again; it was only pushed once.
-  update: updateState(),
+  version: app.getVersion(),
+  update: updateState,
 }))
 ipcMain.on('ask', (_event, text, image, id, index) => {
   if (id !== undefined && (id !== chat.id || index !== chat.messages.length)) return
@@ -510,6 +524,7 @@ ipcMain.handle("image:save", async (_event, data, name) => {
     dialogOpen = false
   }
 })
+ipcMain.on('check-updates', event => { if (event.sender === win?.webContents) void checkUpdates() })
 ipcMain.on("install-update", installUpdate)
 ipcMain.on("stop-answer", () => {
   const answer = lastAnswer()
@@ -577,6 +592,7 @@ ipcMain.on("open-in-browser", (_event, text) => {
 ipcMain.on("show-google", () => google.showPage())
 
 app.on("before-quit", () => {
+  closeQuick()
   google.quitting = true
 })
 app.on("will-quit", () => {

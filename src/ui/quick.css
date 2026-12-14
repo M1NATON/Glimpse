@@ -1,0 +1,10 @@
+* { box-sizing: border-box }
+body { margin: 0; padding: 10px 14px 12px; height: 100vh; display: grid; grid-template-rows: 28px minmax(0,1fr) 30px; gap: 9px; background: #171b26; color: #f7f8fc; font: 14px/1.4 system-ui; border: 1px solid #364154; color-scheme: dark }
+header, footer { display:flex; align-items:center; gap:8px }
+header { -webkit-app-region: drag }
+span, small { flex:1; color:#afb9ce; font-size:12px }
+button { -webkit-app-region: no-drag; cursor:pointer; border:0; border-radius:8px; background:#a3e5ff; color:#102236; padding:6px 10px; font:600 12px system-ui }
+button:disabled { opacity:.5; cursor:default }
+#close { background:transparent; color:inherit; font:20px system-ui; padding:0 6px }
+textarea,output { width:100%; resize:none; font:inherit; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; color:inherit; border:0; background:transparent; padding:2px }
+textarea:focus { outline:none; border-bottom:1px solid #6cbadb }
