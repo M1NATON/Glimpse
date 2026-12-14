@@ -1,10 +1,14 @@
 export type Theme = "glass" | "midnight" | "paper" | "mono" | "forest"
 export type Font = "system" | "mono" | "serif"
 export type ErrorCode = "network" | "timeout" | "empty" | "nobox"
-export type View = "chat" | "history" | "settings"
+export type View = "chat" | "history" | "settings" | "tools"
+export type Capture = { name: string; data: string }
 
 export interface Settings {
   shortcut: string
+  toolsShortcut: string
+  captureShortcut: string
+  templates: string
   language: string
   uiLanguage: string
   launchAtLogin: boolean
@@ -27,6 +31,7 @@ export interface ShownSettings extends Settings {
 
 // Answer blocks from extract.ts; `t` is text with only <b>/<i> markup.
 export type Block =
+  | { k: "code"; t: string; language: string }
   | { k: "p" | "h"; t: string }
   | { k: "li"; t: string; n: number; d: number }
   | { k: "table"; rows: string[][]; head: boolean }
@@ -44,7 +49,7 @@ export interface Answer {
 
 export type Message =
   | { role: "user"; text: string; image?: string }
-  | ({ role: "ai"; pending: boolean; error?: ErrorCode; captcha?: boolean } & Answer)
+  | ({ role: "ai"; pending: boolean; stopped?: boolean; error?: ErrorCode; captcha?: boolean } & Answer)
 
 export interface Chat {
   id: string
@@ -57,11 +62,20 @@ export interface ShownChat extends Chat {
   busy: boolean
 }
 
-export interface SavedChat extends Chat {
+export interface HistoryFlags {
+  pinned?: boolean
+  favorite?: boolean
+  trashed?: boolean
+  folder?: string
+}
+export type HistoryAction = "pin" | "favorite" | "rename" | "trash" | "restore" | "purge" | "folder"
+
+export interface SavedChat extends Chat, HistoryFlags {
+  renamed?: boolean
   updated: number
 }
 
-export interface ChatSummary {
+export interface ChatSummary extends HistoryFlags {
   id: string
   title: string
   updated: number
@@ -86,12 +100,16 @@ export type UpdateState = { state: "ready"; version: string } | { state: "availa
 
 export interface GlimpseApi {
   init(): Promise<InitData>
-  ask(text: string, image?: Attachment): void
-  retry(): void
+  capture(type: 'screen' | 'window'): Promise<Capture[]>
+  onCapture(callback: () => void): () => void
+  backup(importing: boolean): Promise<string>
+  ask(text: string, image?: Attachment, chatId?: string, index?: number): void
+  stopAnswer(): void
+  retry(edited?: string): void
   newChat(): void
-  listHistory(): Promise<ChatSummary[]>
+  listHistory(query?: string, trash?: boolean): Promise<ChatSummary[]>
   openChat(id: string): void
-  removeChat(id: string): Promise<ChatSummary[]>
+  changeChat(id: string, action: HistoryAction, title?: string): Promise<boolean>
   clearHistory(): Promise<ChatSummary[]>
   setSettings(patch: Partial<Settings>): Promise<ShownSettings>
   resetSettings(): Promise<ShownSettings>
@@ -100,17 +118,22 @@ export interface GlimpseApi {
   openExternal(url: string): void
   openInBrowser(text?: string): void
   showGoogle(): void
+  onQuestion(callback: (update: { id: string; index: number; title: string; messages: Message[] }) => void): () => void
+  // A completion marker carries no duplicate answer or chat history.
+  onAnswer(callback: (update: { id: string; index: number; answer: Answer | null }) => void): () => void
   onChat(callback: (chat: ShownChat) => void): () => void
   onSettings(callback: (settings: ShownSettings) => void): () => void
   onShown(callback: (view: View | null) => void): () => void
   onUpdate(callback: (update: UpdateState) => void): () => void
   installUpdate(): void
+  saveCode(text: string, extension: string): Promise<"saved" | "canceled" | "failed">
   copyImage(data: string): void
   saveImage(data: string, name: string): Promise<boolean>
 }
 
 // Result of window.__askGoogle inside the Google page.
 export type PageResult =
+  | { unchanged: true }
   | { blocked: true }
   | { found: false }
   | { found: true; md: string; sources: Source[]; expanding: boolean; busy: boolean }

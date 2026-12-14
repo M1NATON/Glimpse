@@ -1,4 +1,4 @@
-import { BrowserWindow, ClipboardItem, Menu, Tray, app, clipboard, dialog, globalShortcut, ipcMain, nativeImage, screen, shell } from "electron"
+import { desktopCapturer, BrowserWindow, ClipboardItem, Menu, Tray, app, clipboard, dialog, globalShortcut, ipcMain, nativeImage, screen, shell } from "electron"
 import { execFile } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -51,8 +51,14 @@ function sendChat() {
 
 function persistChat() {
   if (!settings.get().saveHistory || !chat.messages.length) return
-  history.save({ id: chat.id, title: chat.title, messages: chat.messages })
+  try {
+    history.save({ id: chat.id, title: chat.title, messages: chat.messages })
+  } catch {
+    console.warn("[Glimpse] Could not save chat history")
+  }
 }
+
+const backgroundTest = !app.isPackaged && process.argv.includes("--background-test")
 
 function start() {
   if (isMac) app.dock?.hide()
@@ -60,7 +66,7 @@ function start() {
   history = new History(app.getPath("userData"))
   newChat()
   createWindow()
-  createTray()
+  if (!backgroundTest) createTray()
   applySettings(settings.get())
   wireGoogle()
   // macOS ignores login item args, so a login launch is recognised by the system flag instead.
@@ -129,9 +135,11 @@ function createWindow() {
     alwaysOnTop: true,
     hasShadow: !isLinux,
     title: "Glimpse",
+    icon: path.join(ROOT, "build", "icon.png"),
     backgroundColor: "#00000000",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
+      backgroundThrottling: !backgroundTest,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -253,11 +261,13 @@ function show(view?: View) {
   if (!win) return
   if (!win.isVisible()) placeWindow(expanded ? settings.get().height : COMPACT_HEIGHT)
   // Without a dock icon the app is not active on macOS, so the window would show without keyboard focus.
-  if (isMac) app.focus({ steal: true })
+  if (isMac && !backgroundTest) app.focus({ steal: true })
   // The Google page loads while the question is typed; hidden, it is dropped again (see hide()).
   google.wake()
-  win.show()
-  win.focus()
+  if (!backgroundTest) {
+    win.show()
+    win.focus()
+  }
   win.webContents.send("shown", view ?? null)
 }
 
@@ -284,11 +294,10 @@ function openExternal(url: string) {
   } catch {}
 }
 
-function registerShortcut(accelerator: string) {
-  globalShortcut.unregisterAll()
+function registerShortcut(accelerator: string, callback = toggle) {
   if (!accelerator) return true
   try {
-    return globalShortcut.register(accelerator, toggle)
+    return globalShortcut.register(accelerator, callback)
   } catch {
     return false
   }
@@ -313,7 +322,16 @@ function setLaunchAtLogin(enabled: boolean) {
 }
 
 function applySettings(s: SettingsValue): ShownSettings {
-  shortcutOk = registerShortcut(s.shortcut)
+  if (!backgroundTest) {
+    globalShortcut.unregisterAll()
+    const main = registerShortcut(s.shortcut)
+    const tools = registerShortcut(s.toolsShortcut, () => show('tools'))
+    const capture = registerShortcut(s.captureShortcut, () => {
+      show('tools')
+      win?.webContents.send('capture-request')
+    })
+    shortcutOk = main && tools && capture
+  }
   updateTrayMenu(s)
   setLaunchAtLogin(s.launchAtLogin)
   const shown = { ...s, shortcutOk }
@@ -337,19 +355,19 @@ function wireGoogle() {
     const target = lastAnswer()
     if (!target) return
     Object.assign(target, answer, { pending: true })
-    sendChat()
+    win?.webContents.send("answer", { id: chat.id, index: chat.messages.length - 1, answer })
   })
   google.on("done", (answer) => {
     const target = lastAnswer()
     if (!target) return
     Object.assign(target, answer, { pending: false })
+    win?.webContents.send("answer", { id: chat.id, index: chat.messages.length - 1, answer: null })
     persistChat()
-    sendChat()
   })
   google.on("error", ({ code }) => {
     const target = lastAnswer()
     if (!target) return
-    Object.assign(target, { error: code, pending: false })
+    Object.assign(target, { error: code, pending: false, captcha: false })
     sendChat()
   })
   google.on("captcha", () => {
@@ -373,13 +391,16 @@ function pendingAnswer(): Message {
 }
 
 function ask(value: unknown, attachment: unknown) {
-  const text = String(value ?? "").trim().slice(0, 2000)
+  if (typeof value !== "string") return
+  const text = value.trim()
+  if (text.length > 2000) return
   const image = validImage(attachment)
   if ((!text && !image) || google.busy) return
   if (!chat.title) chat.title = (text || "Image").slice(0, 80)
   chat.messages.push({ role: "user", text, ...(image && { image: image.thumb }) }, pendingAnswer())
-  sendChat()
   google.ask(text, settings.get().language, image?.data)
+  const index = chat.messages.length - 2
+  win?.webContents.send("question", { id: chat.id, index, title: chat.title, messages: chat.messages.slice(index) })
 }
 
 function isImage(url: unknown): url is string {
@@ -405,11 +426,72 @@ ipcMain.handle("init", () => ({
   // A reloaded UI gets a pending update again; it was only pushed once.
   update: updateState(),
 }))
-ipcMain.on("ask", (_event, text, image) => ask(text, image))
+ipcMain.on('ask', (_event, text, image, id, index) => {
+  if (id !== undefined && (id !== chat.id || index !== chat.messages.length)) return
+  ask(text, image)
+})
 ipcMain.on("image:copy", (_event, data) => {
   if (!isImage(data)) return
   const png = new Blob([nativeImage.createFromDataURL(data).toPNG()], { type: "image/png" })
   clipboard.write([new ClipboardItem({ "image/png": png })]).catch(() => {})
+})
+ipcMain.handle('capture', async (event, type) => {
+  if (!win || event.sender !== win.webContents || backgroundTest || !win.isFocused() || !['screen','window'].includes(type)) return []
+  const owner = win
+  if (dialogOpen) return []
+  dialogOpen = true
+  try {
+    if (type === 'screen') {
+      owner.hide()
+      await new Promise(resolve => setTimeout(resolve, 180))
+    }
+    const sources = await desktopCapturer.getSources({ types: [type], thumbnailSize: { width: 1600, height: 1200 } })
+    return sources.filter(s => !s.thumbnail.isEmpty()).slice(0, 24).map(s => ({ name: s.name, data: 'data:image/jpeg;base64,' + s.thumbnail.toJPEG(92).toString('base64') }))
+  } finally {
+    dialogOpen = false
+    if (!owner.isDestroyed() && type === 'screen') owner.show()
+  }
+})
+
+ipcMain.handle('backup', async (event, importing) => {
+  if (!win || event.sender !== win.webContents || dialogOpen || typeof importing !== 'boolean') return 'failed'
+  dialogOpen = true
+  try {
+    if (importing) {
+      const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{name:'JSON', extensions:['json']}] })
+      const file = result.filePaths[0]
+      if (result.canceled || !file) return ''
+      const stat = await fs.promises.lstat(file)
+      if (!stat.isFile() || stat.size > 64 * 1024 * 1024) return 'failed'
+      return String(history.restore(await fs.promises.readFile(file, 'utf8')))
+    }
+    const result = await dialog.showSaveDialog(win, { defaultPath: 'Glimpse-backup.json' })
+    if (result.canceled || !result.filePath) return ''
+    const tmp = result.filePath + '.' + crypto.randomUUID() + '.tmp'
+    try {
+      await fs.promises.writeFile(tmp, history.backup(), {flag:'wx', mode:0o600})
+      await fs.promises.rename(tmp, result.filePath)
+    } finally { await fs.promises.rm(tmp, {force:true}) }
+    return 'saved'
+  } catch { return 'failed' } finally { dialogOpen = false }
+})
+
+ipcMain.handle("code:save", async (event, text, extension) => {
+  if (!win || event.sender !== win.webContents || dialogOpen || typeof text !== "string" || text.length > 2_000_000) return "failed"
+  const ext = typeof extension === "string" && /^(ts|js|py|json|html|css|sql|sh|rs|go|java|cpp|cs|c|txt|md)$/.test(extension) ? extension : "txt"
+  dialogOpen = true
+  try {
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(app.getPath("documents"), `snippet.${ext}`),
+    })
+    if (canceled || !filePath) return "canceled"
+    await fs.promises.writeFile(filePath, text, "utf8")
+    return "saved"
+  } catch {
+    return "failed"
+  } finally {
+    dialogOpen = false
+  }
 })
 ipcMain.handle("image:save", async (_event, data, name) => {
   if (!isImage(data) || !win) return false
@@ -429,20 +511,33 @@ ipcMain.handle("image:save", async (_event, data, name) => {
   }
 })
 ipcMain.on("install-update", installUpdate)
-ipcMain.on("retry", () => {
-  const question = lastQuestion()
-  if (!question || google.busy) return
-  chat.messages.splice(chat.messages.length - 1, 1, pendingAnswer())
+ipcMain.on("stop-answer", () => {
+  const answer = lastAnswer()
+  if (!google.busy || !answer) return
+  google.cancel()
+  Object.assign(answer, { pending: false, captcha: false, stopped: true })
   sendChat()
-  google.reset()
-  google.ask(question, settings.get().language)
+  persistChat()
+})
+ipcMain.on("retry", (_event, edited: unknown) => {
+  const question = chat.messages.at(-2)
+  const answer = chat.messages.at(-1)
+  if (google.busy || question?.role !== "user" || question.image || answer?.role !== "ai") return
+  const text = edited === undefined ? question.text : typeof edited === "string" ? edited.trim() : ""
+  if (!text || text.length > 2000) return
+  if (chat.messages.length === 2 && chat.title === question.text.slice(0, 80)) chat.title = text.slice(0, 80)
+  question.text = text
+  chat.messages[chat.messages.length - 1] = pendingAnswer()
+  if (answer.error || chat.messages.length === 2) google.reset()
+  google.ask(text, settings.get().language)
+  sendChat()
 })
 ipcMain.on("new-chat", () => {
   google.reset()
   newChat()
   sendChat()
 })
-ipcMain.handle("history:list", () => history.list())
+ipcMain.handle("history:list", (_event, query, trash) => history.list(typeof query === "string" ? query.slice(0, 2000) : "", trash === true))
 ipcMain.on("history:open", (_event, id) => {
   const saved = history.get(String(id))
   if (!saved) return
@@ -450,8 +545,25 @@ ipcMain.on("history:open", (_event, id) => {
   chat = { id: saved.id, title: saved.title, messages: saved.messages, saved: true }
   sendChat()
 })
-ipcMain.handle("history:remove", (_event, id) => history.remove(String(id)))
-ipcMain.handle("history:clear", () => history.clear())
+ipcMain.handle("history:change", (_event, id, action, title) => {
+  if (typeof id !== "string" || (chat.id === id && google.busy && action === "trash")) return false
+  if (!history.change(id, action, title)) return false
+  if (chat.id === id && action === "rename") chat.title = title.trim()
+  if (chat.id === id && action === "trash") {
+    google.reset()
+    newChat()
+    sendChat()
+  }
+  return true
+})
+ipcMain.handle("history:clear", () => {
+  if (google.busy) throw new Error("Answer in progress")
+  const remaining = history.clear()
+  google.reset()
+  newChat()
+  sendChat()
+  return remaining
+})
 ipcMain.handle("settings:set", (_event, patch) => applySettings(settings.set(typeof patch === "object" && patch ? patch : {})))
 ipcMain.handle("settings:reset", () => applySettings(settings.reset()))
 ipcMain.on("expand", (_event, next) => setExpanded(Boolean(next)))

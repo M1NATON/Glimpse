@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'" />
     <title>Glimpse</title>
+    <link rel="icon" href="../../build/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
@@ -26,21 +27,37 @@
 
       <div class="update" id="update" hidden></div>
       <div class="views">
-        <section class="view on" id="view-chat"><div class="messages" id="messages"></div></section>
+        <section class="view on" id="view-chat"><div class="messages" id="messages"></div>
+          <div id="answer-actions" hidden>
+            <button class="button" id="regenerate"></button>
+            <button class="button" id="edit-question"></button>
+          </div>
+        </section>
+        <button id="jump-end" class="button" hidden>↓</button>
         <section class="view" id="view-history">
-          <input class="history-search" id="history-search" />
+          <input class="history-search" id="history-search" maxlength="2000" />
+          <div id="history-tabs" class="actions"></div>
+          <select id="folders" hidden></select>
+          <div id="history-error" role="alert"></div>
           <div class="history-list" id="history-list"></div>
         </section>
         <section class="view" id="view-settings"></section>
+        <section class="view" id="view-tools"></section>
       </div>
 
       <div class="viewer" id="viewer" hidden></div>
+      <div id="pending" aria-live="polite"></div>
       <footer class="composer">
         <div class="shimmer"></div>
-        <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+        <button class="icon" id="tools"><img class="mark" src="../../build/icon.svg" alt="" draggable="false" /></button>
         <div class="attachment" id="attachment" hidden></div>
-        <input id="input" autocomplete="off" spellcheck="false" />
+        <textarea id="input" rows="1" autocomplete="off" spellcheck="false" aria-describedby="input-count"></textarea>
+        <span id="input-count" role="status" hidden></span>
         <span class="hint" id="hint"></span>
+        <button class="button" id="context" hidden>↶</button>
+        <button class="button" id="cancel-edit" hidden></button>
+        <button class="button primary" id="send-edit" hidden></button>
+        <button class="button danger" id="stop-answer" hidden></button>
       </footer>
     </main>
     <script type="module" src="app.js"></script>

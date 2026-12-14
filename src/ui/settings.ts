@@ -143,8 +143,9 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
   row(lookRows, t.height, range("height", 420, 900, 10, (v) => v + "px"))
 
   const behavior = group(section(t.behavior))
+  for (const key of ['shortcut','toolsShortcut','captureShortcut'] as const) {
   const shortcut = el("button", "shortcut" + (s.shortcutOk ? "" : " bad"))
-  showShortcut(shortcut, s.shortcut, context.platform)
+  showShortcut(shortcut, s[key], context.platform)
   shortcut.addEventListener("click", () => {
     shortcut.classList.add("recording")
     shortcut.textContent = t.recording
@@ -158,12 +159,13 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
     const finish = (value: string | null) => {
       window.removeEventListener("keydown", onKey, true)
       shortcut.classList.remove("recording")
-      if (value) update({ shortcut: value })
-      else showShortcut(shortcut, s.shortcut, context.platform)
+      if (value) update({ [key]: value })
+      else showShortcut(shortcut, s[key], context.platform)
     }
     window.addEventListener("keydown", onKey, true)
   })
-  row(behavior, t.shortcut, shortcut, s.shortcutOk ? t.shortcutNote : t.shortcutBad)
+  row(behavior, key === 'shortcut' ? t.shortcut : key === 'toolsShortcut' ? t.tools : t.capture, shortcut, s.shortcutOk ? (key === 'shortcut' ? t.shortcutNote : '') : t.shortcutBad)
+  }
   row(behavior, t.uiLanguage, select("uiLanguage", { auto: t.languages.auto, en: "English", ru: "Русский" }))
   row(behavior, t.language, select("language", { auto: t.languages.auto, ...LANGUAGES }))
   row(behavior, t.hideOnBlur, toggle("hideOnBlur"))
@@ -171,11 +173,36 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
   row(behavior, t.launchAtLogin, toggle("launchAtLogin"))
   row(behavior, t.saveHistory, toggle("saveHistory"))
 
+  const templates = section(t.templates)
+  const editor = Object.assign(el('textarea','history-search'), { id:'templates', rows:4, maxLength:10000, placeholder:'/review Review {text}', value:s.templates })
+  const save = templates.appendChild(el('button','button',t.save))
+  templates.prepend(editor)
+  save.onclick = () => update({templates:editor.value})
+  const archives = section(t.backup)
+  const status = el('div')
+  for (const importing of [false,true]) {
+    const button = archives.appendChild(el('button','button',importing ? t.restoreBackup : t.backup))
+    button.onclick = async () => {
+      const result = await window.glimpse.backup(importing)
+      status.textContent = !result ? '' : result === 'failed' ? t.actionFailed : importing ? `${t.imported} · ${result}` : t.saved
+    }
+  }
+  archives.append(status)
   const actions = section(t.data).appendChild(el("div", "actions"))
   const clear = el("button", "button danger", t.clearHistory)
   clear.addEventListener("click", async () => {
-    await window.glimpse.clearHistory()
-    clear.textContent = "✓"
+    if (clear.textContent !== t.clearConfirm) {
+      clear.textContent = t.clearConfirm
+      setTimeout(() => { clear.textContent = t.clearHistory }, 5000)
+      return
+    }
+    try {
+      await window.glimpse.clearHistory()
+      clear.textContent = "✓"
+      window.dispatchEvent(new Event("history-cleared"))
+    } catch {
+      clear.textContent = document.getElementById("card")?.classList.contains("busy") ? t.stopFirst : t.actionFailed
+    }
   })
   const reset = el("button", "button", t.resetSettings)
   reset.addEventListener("click", () => context.reset())

@@ -1,7 +1,7 @@
 {
   "name": "glimpse",
   "productName": "Glimpse",
-  "version": "0.4.0",
+  "version": "0.7.0",
   "description": "Google AI answers in a quick floating window, with follow-up questions.",
   "license": "MIT",
   "author": {
@@ -11,9 +11,11 @@
   "main": "out/main/main.js",
   "scripts": {
     "build": "tsc -b && node scripts/assets.mjs",
+    "icons": "electron scripts/icons.cjs",
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder",
-    "test": "npm run build && playwright test"
+    "test": "npm run build && playwright test",
+    "test:background": "npm run build && playwright test --config playwright.background.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
@@ -32,6 +34,7 @@
       "out/ui/style.css",
       "out/ui/fonts/*",
       "build/icon.png",
+      "build/icon.svg",
       "build/trayTemplate.png",
       "build/trayTemplate@2x.png",
       "build/tray.png",

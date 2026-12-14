@@ -3,19 +3,33 @@
 // This file is a plain script, not a module: it runs as a string in the page.
 
 interface Window {
-  __askGoogle(latest: number): unknown
-  __askGoogleSend(text: string): number
+  __askGoogle(latest: number, force: boolean): unknown
+  __askObserver?: MutationObserver
+  __askGoogleSend(text: string): Promise<number>
+  __askSendId?: number
+  __askPreviousTurn?: { node: HTMLElement; text: string }
   __askGoogleSendImage(text: string, dataUrl: string): Promise<number>
 }
 
-window.__askGoogle = (latest) => {
+let observedTurn: HTMLElement | undefined
+let lastScan = 0
+window.__askGoogle = (latest, force) => {
   const blocked = /\/sorry\/|captcha/i.test(location.href) || !!document.querySelector("form#captcha-form, #recaptcha")
   if (blocked) return { blocked: true }
 
   const turns = [...document.querySelectorAll<HTMLElement>('[data-scope-id="turn"]')]
-  if (turns.length < latest) return { found: false }
   const root = turns[turns.length - 1]
-  if (!root?.innerText.trim()) return { found: false }
+  if (!root) return { found: false }
+  // A forced read before completion also catches changes from CSS or image loads.
+  if (!force && observedTurn === root && performance.now() - lastScan < 1800) return { unchanged: true }
+  observedTurn = undefined
+  window.__askObserver?.disconnect()
+  if (!root.innerText.trim()) return { found: false }
+  // Some pages replace the last turn instead of appending one.
+  if (turns.length < latest) {
+    const previous = window.__askPreviousTurn
+    if (turns.length !== latest - 1 || !previous || previous.node.isConnected || previous.text === root.innerText) return { found: false }
+  }
 
   const expand = document.querySelector<HTMLElement>('[aria-controls="m-x-content"][aria-expanded="false"]')
   expand?.click()
@@ -50,13 +64,18 @@ window.__askGoogle = (latest) => {
   const isItalic = (tag: string) => tag === "EM" || tag === "I"
   const wrap = (tag: string, inner: string) => (isBold(tag) ? ` <b>${inner}</b> ` : ` <i>${inner}</i> `)
 
-  const inlineHtml = (e: Element): string => {
+  const inlineHtml = (e: Element, omitLists = false): string => {
     let out = ""
     for (let n = e.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === Node.TEXT_NODE) out += esc(n.textContent ?? "")
       if (!(n instanceof Element) || skip(n)) continue
       const tag = n.tagName.toUpperCase()
-      const inner = inlineHtml(n)
+      if (omitLists && (tag === "UL" || tag === "OL")) continue
+      if (tag === "CODE") {
+        out += `<code>${esc(n.textContent ?? "")}</code>`
+        continue
+      }
+      const inner = inlineHtml(n, omitLists)
       if (!inner.trim()) continue
       if (isBold(tag) || isItalic(tag)) out += wrap(tag, inner.trim())
       else if (/^(DIV|P|UL|OL|LI|TABLE)$/.test(tag)) out += " " + inner + " "
@@ -73,23 +92,39 @@ window.__askGoogle = (latest) => {
     if (t) blocks.push({ k: "p", t })
     para = ""
   }
+  const readList = (list: Element, depth: number) => {
+    let number = list instanceof HTMLOListElement ? list.start : 0
+    for (const li of list.querySelectorAll(":scope > li")) {
+      if (hidden(li)) continue
+      const t = tidy(inlineHtml(li, true))
+      if (t) blocks.push({ k: "li", t, n: number, d: depth })
+      if (number) number++
+      for (const nested of li.querySelectorAll("ul, ol")) {
+        if (nested.parentElement?.closest("li") === li && !hidden(nested)) readList(nested, depth + 1)
+      }
+    }
+  }
   const walk = (e: Element, depth: number) => {
     for (let n = e.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === Node.TEXT_NODE) para += esc(n.textContent ?? "")
       if (!(n instanceof HTMLElement) || skip(n)) continue
       const tag = n.tagName.toUpperCase()
-      if (isHeading(n)) {
+      if (tag === "PRE" || (tag === "CODE" && getComputedStyle(n).display === "block")) {
+        flush()
+        const code = n.querySelector("code") ?? n
+        const label = code.dataset.language || n.dataset.language || n.closest<HTMLElement>("[data-language]")?.dataset.language
+        const language = label || /(?:^|\s)(?:language|lang)-([\w+#.-]+)/i.exec(`${code.className} ${n.className}`)?.[1] || ""
+        const t = code.innerText
+        if (t.trim()) blocks.push({ k: "code", language: language.slice(0, 32), t })
+      } else if (tag === "CODE") {
+        para += `<code>${esc(n.textContent ?? "")}</code>`
+      } else if (isHeading(n)) {
         flush()
         const h = tidy(esc(n.innerText))
         if (h) blocks.push({ k: "h", t: h })
       } else if (tag === "UL" || tag === "OL") {
         flush()
-        const list = n
-        const items = [...n.querySelectorAll("li")].filter((li) => li.parentElement?.closest("ul, ol") === list && !hidden(li))
-        items.forEach((li, index) => {
-          const t = tidy(inlineHtml(li))
-          if (t) blocks.push({ k: "li", t, n: tag === "OL" ? index + 1 : 0, d: depth })
-        })
+        readList(n, 0)
       } else if (tag === "TABLE") {
         flush()
         const rows = [...n.querySelectorAll("tr")].map((tr) => [...tr.children].map((c) => tidy(inlineHtml(c)))).filter((r) => r.join("").length > 0)
@@ -126,28 +161,51 @@ window.__askGoogle = (latest) => {
   const sources = [...byHref].map(([url, title]) => ({ title, url }))
 
   const busy =
+    root.matches('[aria-busy="true"], [data-complete="false"]') ||
     !!root.querySelector('[aria-busy="true"], [data-complete="false"]') ||
     [...document.querySelectorAll('button[aria-label], [role="button"][aria-label]')].some(
       (b) => /^(Остановить|Stop)/.test(b.getAttribute("aria-label") ?? "") && b.getClientRects().length > 0,
     )
+  if (blocks.length && !expand && typeof MutationObserver !== "undefined") {
+    observedTurn = root
+    lastScan = performance.now()
+    window.__askObserver ??= new MutationObserver(() => { observedTurn = undefined })
+    window.__askObserver.observe(root, { subtree: true, childList: true, characterData: true, attributes: true })
+  }
   return { found: true, md: blocks.length ? JSON.stringify(blocks) : "", sources, expanding: !!expand, busy }
 }
 
 // Types a follow-up into the AI Mode box; returns the turn count before sending.
-window.__askGoogleSend = (text) => {
-  const before = document.querySelectorAll('[data-scope-id="turn"]').length
+window.__askGoogleSend = async (text) => {
+  observedTurn = undefined
+  const id = window.__askSendId = (window.__askSendId ?? 0) + 1
+  const turns = document.querySelectorAll<HTMLElement>('[data-scope-id="turn"]')
+  const before = turns.length
+  const last = turns[before - 1]
+  window.__askPreviousTurn = last ? { node: last, text: last.innerText } : undefined
   const box = [...document.querySelectorAll("textarea")].find((t) => t.getClientRects().length > 0)
   if (!box) return -1
   box.focus()
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, text)
   box.dispatchEvent(new Event("input", { bubbles: true }))
-  // The send button works on every AI Mode page; Enter alone does not on the empty start page.
-  const send = [...document.querySelectorAll<HTMLElement>("button[aria-label]")].find(
-    (b) => /^(Отправить|Send)/.test(b.getAttribute("aria-label") ?? "") && b.getClientRects().length > 0,
-  )
-  if (send) send.click()
-  else box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }))
-  return before
+  // The page enables or replaces Send asynchronously after the input event.
+  for (let attempt = 1; attempt <= 60; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    if (window.__askSendId !== id || !box.isConnected || box.value !== text) return -1
+    const send = [...document.querySelectorAll<HTMLButtonElement>("button[aria-label]")].find(
+      (b) => /^(Отправить|Send)/.test(b.getAttribute("aria-label") ?? "") && b.getClientRects().length > 0,
+    )
+    if (send) {
+      if (send.matches(":disabled, [aria-disabled=true]")) continue
+      send.click()
+      return before
+    }
+    if (attempt >= 10) {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }))
+      return before
+    }
+  }
+  return -1
 }
 
 // Pastes an image into the AI Mode box the way Ctrl+V does, waits until Google shows

@@ -6,7 +6,7 @@ import type { Answer, Block, ErrorCode, PageResult } from "../shared/types"
 
 const EXTRACT = fs.readFileSync(path.join(__dirname, "..", "page", "extract.js"), "utf8")
 const POLL_MS = 350
-const STABLE_TICKS = 6
+const QUIET_MS = 1400
 const TIMEOUT_MS = 60000
 // The page rests this long after the bar is hidden; then it is dropped and comes back on demand.
 const REST_MS = 5 * 60 * 1000
@@ -41,8 +41,11 @@ export class GoogleSession extends EventEmitter<Events> {
   private awaitTurns = 1
   private lastKey = ""
   private lastResult: Answer | null = null
-  private stable = 0
   private startedAt = 0
+  private scans = 0
+  private changedAt = 0
+  private sessionConfigured = false
+  private deadline: NodeJS.Timeout | undefined
   private question = ""
   private withImage = false
   // Bumped by reset(): an ask still awaiting the page drops out when the chat it belonged to is gone.
@@ -52,9 +55,12 @@ export class GoogleSession extends EventEmitter<Events> {
     if (this.win && !this.win.isDestroyed()) return this.win
     // Report the Chromium engine as it is, without Electron's app-specific tokens.
     const google = session.fromPartition("persist:google")
-    google.setUserAgent(app.userAgentFallback.replace(/ (Electron|glimpse|Glimpse)\/\S+/g, ""))
-    google.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-    google.on("will-download", (event) => event.preventDefault())
+    if (!this.sessionConfigured) {
+      google.setUserAgent(app.userAgentFallback.replace(/ (Electron|glimpse|Glimpse)\/\S+/g, ""))
+      google.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+      google.on("will-download", (event) => event.preventDefault())
+      this.sessionConfigured = true
+    }
     const win = new BrowserWindow({
       show: false,
       width: 1100,
@@ -66,10 +72,18 @@ export class GoogleSession extends EventEmitter<Events> {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
-        backgroundThrottling: false,
+        backgroundThrottling: true,
       },
     })
     const contents = win.webContents
+    contents.on("render-process-gone", () => {
+      if (this.win !== win || this.quitting) return
+      this.win = null
+      this.started = false
+      this.captcha = false
+      if (this.busy) this.fail("network")
+      if (!win.isDestroyed()) win.destroy()
+    })
     contents.setWindowOpenHandler(() => ({ action: "deny" }))
     contents.on("dom-ready", () => contents.executeJavaScript(EXTRACT).catch(() => {}))
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
@@ -107,13 +121,18 @@ export class GoogleSession extends EventEmitter<Events> {
   rest() {
     clearTimeout(this.restTimer)
     this.restTimer = setTimeout(() => {
-      if (!this.busy && !this.captcha) this.drop()
+      if (this.busy || this.captcha) this.rest()
+      else this.drop()
     }, REST_MS)
+  }
+
+  cancel() {
+    // Drop the page as well as the poller so delayed sends cannot run after cancellation.
+    this.drop()
   }
 
   reset() {
     this.stop()
-    this.generation++
     this.started = false
     this.busy = false
     this.captcha = false
@@ -129,8 +148,11 @@ export class GoogleSession extends EventEmitter<Events> {
     this.withImage = Boolean(image)
     this.lastKey = ""
     this.lastResult = null
-    this.stable = 0
     this.startedAt = Date.now()
+    this.scans = 0
+    this.changedAt = 0
+    win.webContents.setBackgroundThrottling(false)
+    this.armDeadline(TIMEOUT_MS)
     this.awaitTurns = 1
     let before = -1
     if (image) {
@@ -144,8 +166,10 @@ export class GoogleSession extends EventEmitter<Events> {
     } else {
       if (this.started) before = await win.webContents.executeJavaScript(`window.__askGoogleSend(${JSON.stringify(text)})`).catch(() => -1)
       if (!current()) return
-      // No follow-up box (first question, or the page changed): start over with this question.
-      if (before < 0) win.loadURL(aiUrl(text, this.language))
+      if (this.started && before < 0) return this.fail("nobox")
+      if (!this.started) win.loadURL(aiUrl(text, this.language)).catch(() => {
+        if (current()) this.fail("network")
+      })
     }
     if (before >= 0) this.awaitTurns = before + 1
     this.started = true
@@ -170,7 +194,7 @@ export class GoogleSession extends EventEmitter<Events> {
   showPage() {
     const win = this.ensureWindow()
     win.setTitle("Glimpse · Google")
-    win.show()
+    if (app.isPackaged || !process.argv.includes("--background-test")) win.show()
   }
 
   destroy() {
@@ -184,64 +208,102 @@ export class GoogleSession extends EventEmitter<Events> {
     this.timer = setInterval(() => this.tick(), POLL_MS)
   }
 
+  // Sending and reading the page can both stall before the next poll.
+  private armDeadline(delay: number) {
+    clearTimeout(this.deadline)
+    this.deadline = setTimeout(() => {
+      if (this.lastResult) this.finish()
+      else this.fail("timeout")
+    }, delay)
+  }
+
   private stop() {
+    if (this.busy && this.win && !this.win.isDestroyed()) {
+      this.win.webContents.setBackgroundThrottling(true)
+      this.win.webContents.executeJavaScript("window.__askObserver?.disconnect(); window.__askPreviousTurn = undefined; window.__askSendId = (window.__askSendId ?? 0) + 1").catch(() => {})
+    }
+    this.lastKey = ""
+    this.lastResult = null
+    this.question = ""
+    this.generation++
+    this.ticking = false
+    clearTimeout(this.deadline)
     clearInterval(this.timer)
     this.timer = undefined
   }
 
   private async tick() {
     if (!this.busy || this.ticking || !this.win) return
-    if (Date.now() - this.startedAt > TIMEOUT_MS) {
-      if (this.lastResult) this.finish()
-      else this.fail("timeout")
-      return
-    }
+    const generation = this.generation
     const contents = this.win.webContents
     if (contents.isLoading()) return
     this.ticking = true
+    const confirm = !!this.lastResult && Date.now() - this.changedAt >= QUIET_MS
     const result: PageResult | null = await contents
-      .executeJavaScript(`window.__askGoogle ? window.__askGoogle(${this.awaitTurns}) : null`)
+      .executeJavaScript(`window.__askGoogle ? window.__askGoogle(${this.awaitTurns}, ${confirm}) : null`)
       .catch(() => null)
+    if (generation !== this.generation) return
     this.ticking = false
-    if (!result || !this.busy) return
+    if (!result || !this.busy || "unchanged" in result) return
 
     if ("blocked" in result) {
       if (!this.captcha) {
         this.captcha = true
-        this.startedAt = Date.now() + 5 * 60 * 1000
+        this.armDeadline(5 * 60 * 1000 + TIMEOUT_MS)
         this.win.setTitle("Glimpse · подтвердите, что вы не робот")
-        this.win.show()
+        if (app.isPackaged || !process.argv.includes("--background-test")) this.win.show()
         this.emit("captcha")
       }
       return
     }
-    if (!result.found || !result.md) return
+    if (!result.found || !result.md) {
+      this.changedAt = Date.now()
+      return
+    }
 
+    this.scans++
     const key = result.md + JSON.stringify(result.sources)
     if (key !== this.lastKey) {
       this.lastKey = key
-      this.stable = 0
+      this.changedAt = Date.now()
       // With an uploaded image Google shows that same image again in the answer; leave its pictures out.
       const blocks = withoutEcho(safeParse(result.md), this.question).filter((block) => !this.withImage || block.k !== "images")
+      if (!this.lastResult) this.trace("first-fragment")
       this.lastResult = { blocks, sources: result.sources }
       this.emit("update", this.lastResult)
-    } else if (!result.busy && !result.expanding && ++this.stable >= STABLE_TICKS) {
+    } else if (result.busy || result.expanding) {
+      this.changedAt = Date.now()
+    } else if (confirm) {
       this.finish()
     }
   }
 
+  private trace(stage: string) {
+    if (process.env.GLIMPSE_DIAGNOSTICS === "1") {
+      const pid = this.win?.webContents.getOSProcessId()
+      const page = app.getAppMetrics().find(metric => metric.pid === pid)
+      console.info("[Glimpse]", {
+        stage, elapsedMs: Date.now() - this.startedAt, scans: this.scans,
+        mainRssMiB: Math.round(process.memoryUsage.rss() / 1048576),
+        pageWorkingSetKiB: page?.memory.workingSetSize,
+        pageCpuSeconds: page?.cpu.cumulativeCPUUsage,
+      })
+    }
+  }
+
   private finish() {
+    const result = this.lastResult ?? { blocks: [], sources: [] }
+    this.trace("done")
     this.stop()
     this.busy = false
-    const result = this.lastResult ?? { blocks: [], sources: [] }
-    this.lastResult = null
     this.emit("done", result)
   }
 
   private fail(code: ErrorCode, detail?: string) {
+    this.trace(code)
+    this.captcha = false
     this.stop()
     this.busy = false
-    this.lastResult = null
     this.emit("error", { code, detail })
   }
 

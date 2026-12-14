@@ -1,4 +1,4 @@
-<p align="center"><img src="build/icon.png" width="96" alt="" /></p>
+<p align="center"><img src="build/icon.png" width="96" alt="Glimpse swift logo" /></p>
 
 <h1 align="center">Glimpse</h1>
 
@@ -75,6 +75,16 @@ Download the file for your system from [Releases](../../releases/latest):
 
 If Google asks you to confirm you are not a robot, Glimpse shows the Google page:
 pass the check once and the answer continues.
+
+### Quick actions in 0.7.0
+
+Click the swift icon in the question bar or press `Ctrl+Alt+G` to work with selected text in Glimpse. Paste text from other apps manually. Type `/` to browse actions, then press Tab to choose a suggestion. `/translate`, `/explain`, `/fix`, `/summary`, `/code`, `/rewrite`, `/compare`, `/email`, `/check`, `/ocr` and `/error` prepare editable drafts. Review and press Enter to send. `/new` starts a chat and `/clear` requests confirmation. Configure shortcuts and add templates such as `/review Review {text}` in Settings.
+
+Press `Ctrl+Alt+S` for a screenshot or choose a window in Quick actions. Drag on the preview to crop, blur, highlight or draw an arrow. Drop 2–4 images for a single comparison collage. Crop sensitive content out before attaching. Google receives the image when you send the question.
+
+With history enabled, local text drafts survive restarts. Turning history off removes stored drafts. Enter during a reply queues up to ten text questions. Click a queued item to remove it. Stopping, switching chats, going offline or encountering an error cancels the queue. Retry manually once connected. Use ↶ to preview up to 1500 recent characters as context. History supports folders and date groups. Basic TeX expressions render with MathML.
+
+Export chat text to Markdown or HTML, or export a chat as JSON. Settings provides unencrypted JSON backups of saved history including trash and saved images. Imports skip existing IDs and reject backups exceeding 64 MiB or the 300-chat limit.
 
 ### Linux notes
 
