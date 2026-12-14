@@ -1,5 +1,5 @@
 * { box-sizing: border-box }
-body { margin: 0; padding: 10px 14px 12px; height: 100vh; display: grid; grid-template-rows: 28px minmax(0,1fr) 30px; gap: 9px; background: #171b26; color: #f7f8fc; font: 14px/1.4 system-ui; border: 1px solid #364154; color-scheme: dark }
+body { margin: 0; padding: 10px 14px 12px; height: 100vh; display: grid; grid-template-rows: 28px auto auto minmax(0,1fr) 30px; gap: 9px; background: #171b26; color: #f7f8fc; font: 14px/1.4 system-ui; border: 1px solid #364154; color-scheme: dark }
 header, footer { display:flex; align-items:center; gap:8px }
 header { -webkit-app-region: drag }
 span, small { flex:1; color:#afb9ce; font-size:12px }
@@ -7,4 +7,11 @@ button { -webkit-app-region: no-drag; cursor:pointer; border:0; border-radius:8p
 button:disabled { opacity:.5; cursor:default }
 #close { background:transparent; color:inherit; font:20px system-ui; padding:0 6px }
 textarea,output { width:100%; resize:none; font:inherit; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; color:inherit; border:0; background:transparent; padding:2px }
+nav, #instruction { display: flex; gap: 4px; align-items: center; }
+nav button { background: #272e40; color: #d2d9ea; flex: 1; padding: 6px 3px; }
+nav button[aria-pressed=true] { background: #a3e5ff; color: #102236; }
+#instruction span { color: #cfdaeb; }
+select { background: #282f40; border: 0; border-radius: 6px; padding: 5px; }
+body:has(textarea[hidden]) { grid-template-rows: 28px minmax(0,1fr) 30px; }
+body:has(textarea[hidden]) :is(nav,#instruction) { display:none; }
 textarea:focus { outline:none; border-bottom:1px solid #6cbadb }

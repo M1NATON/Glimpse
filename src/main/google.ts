@@ -1,5 +1,6 @@
 import { BrowserWindow, app, session } from "electron"
 import { EventEmitter } from "node:events"
+import { createHash } from 'node:crypto'
 import fs from "node:fs"
 import path from "node:path"
 import type { Answer, Block, ErrorCode, PageResult } from "../shared/types"
@@ -40,6 +41,7 @@ export class GoogleSession extends EventEmitter<Events> {
   private restTimer: NodeJS.Timeout | undefined
   private ticking = false
   private awaitTurns = 1
+  private previousAnswer = ''
   private lastKey = ""
   private lastResult: Answer | null = null
   private startedAt = 0
@@ -134,6 +136,7 @@ export class GoogleSession extends EventEmitter<Events> {
   reset() {
     this.stop()
     this.started = false
+    this.previousAnswer = ''
     this.busy = false
     this.captcha = false
   }
@@ -264,6 +267,8 @@ export class GoogleSession extends EventEmitter<Events> {
 
     this.scans++
     const key = result.md + JSON.stringify(result.sources)
+    // After navigation Google may render the old answer first, then replace it.
+    if (!this.lastResult && result.rebuilt && createHash('sha256').update(result.md).digest('hex') === this.previousAnswer) return
     if (key !== this.lastKey) {
       this.changedAt = Date.now()
       // With an uploaded image Google shows that same image again in the answer; leave its pictures out.
@@ -295,6 +300,7 @@ export class GoogleSession extends EventEmitter<Events> {
 
   private finish() {
     const result = this.lastResult ?? { blocks: [], sources: [] }
+    this.previousAnswer = createHash('sha256').update(JSON.stringify(result.blocks)).digest('hex')
     this.trace("done")
     this.stop()
     this.busy = false

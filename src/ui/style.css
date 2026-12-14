@@ -68,6 +68,18 @@ button, input, textarea, select { font: inherit; color: inherit; }
   overflow: hidden;
 }
 
+/* Keep text legible even when the compositor cannot blur other windows. */
+.card.expanded { background: rgb(var(--bg) / calc(.7 + .3 * var(--opacity))); }
+.card:has(#view-settings.on, #view-tools.on) { background: rgb(var(--bg) / calc(.88 + .12 * var(--opacity))); }
+.card:has(#view-settings.on) .composer { display: none; }
+#view-settings { padding: 10px 24px 30px; }
+#view-settings .section h4, .bar .title { color: var(--ink-2); font-size: var(--t-body); font-weight: 600; }
+#view-settings .section { margin-bottom: 20px; }
+#view-settings .group { border: 1px solid var(--hair); }
+#view-settings .note, .setting-help { color: var(--ink-2); font-size: var(--t-caption); }
+#view-settings .actions { gap: 10px; padding: 0; }
+#view-settings .group + .actions { margin-top: 10px; }
+#view-settings #templates { display: block; margin: 8px 0; min-height: 78px; }
 /* Top bar: shown once the window is expanded. */
 .bar {
   display: none;
@@ -108,7 +120,17 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .views { position: relative; flex: 1; min-height: 0; display: none; }
 .expanded .views { display: block; }
 #tools { -webkit-app-region: no-drag; }
-#view-tools { padding: 18px; }
+#view-tools { padding: 8px 20px 16px; }
+#view-tools:has(canvas) > :not(:first-child) { display: none; }
+#view-tools:has(canvas) > :first-child { display: flex; flex-direction: column; height: 100%; gap: 8px; }
+#view-tools:has(canvas) .tool-grid { margin: 0; gap: 5px; }
+#view-tools:has(canvas) .button { padding: 5px 9px; font-size: var(--t-caption); }
+#view-tools .image-preview { min-height: 84px; flex: 1; display: grid; place-items: center; grid-template: minmax(0,1fr) / minmax(0,1fr); background: var(--fill); border-radius: var(--r-inner); }
+#view-tools .image-preview canvas { max-height: 100%; border-radius: 5px; }
+#view-tools .image-actions { justify-content: end; align-items: center; }
+#view-tools .image-actions .primary { padding: 7px 12px; font-size: var(--t-body); }
+#send-image { white-space: nowrap; }
+#view-tools .button:disabled { opacity: .5; cursor: default; }
 .tool-grid { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
 #view-tools canvas { display:block; max-width:100%; max-height:360px; cursor:crosshair; touch-action:none; }
 #view-tools img { width:120px; display:block; }

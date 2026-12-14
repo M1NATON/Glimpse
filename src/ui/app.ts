@@ -29,11 +29,27 @@ function saveDrafts() {
   } catch { $('pending').textContent = t.actionFailed }
 }
 
+let waitingSince = 0
+let waitTimer: number | undefined
 function showPending() {
+  clearTimeout(waitTimer)
+  if (!chat.busy) waitingSince = 0
+  else if (!waitingSince) waitingSince = Date.now()
   const panel = $('pending')
   panel.replaceChildren()
   if (view !== 'chat') return
-  if (offline || chat.busy) panel.append(el('div','',offline ? t.offline : t.waiting))
+  if (offline) panel.append(el('div','',t.offline))
+  else if (chat.busy) {
+    const last = chat.messages.at(-1)
+    const status = panel.appendChild(el('div'))
+    const tick = () => {
+      const seconds = Math.floor((Date.now() - waitingSince) / 1000)
+      const label = last?.role === 'ai' && last.blocks.length ? t.streaming : seconds >= 12 ? t.slow : t.waiting
+      status.textContent = `${label} · ${seconds} ${t.seconds}`
+      waitTimer = window.setTimeout(tick,1000)
+    }
+    tick()
+  }
   queue.forEach((text,index) => {
     const button = panel.appendChild(el('button','button',`${t.queued} ${index+1} · ${text} ×`))
     button.onclick = () => { queue.splice(index,1); showPending() }
@@ -92,6 +108,7 @@ function setView(next: View) {
   $("btn-history").classList.toggle("active", next === "history")
   $("btn-settings").classList.toggle("active", next === "settings")
   if (next === "settings") drawSettings()
+  if (next === 'chat' && document.activeElement === document.body) input.focus()
   updateChrome()
   if (next === "history") loadHistory()
   if (next === 'tools') drawTools()
@@ -129,7 +146,15 @@ function updateChrome() {
   input.setAttribute("aria-invalid", String(length > 2000))
   $<HTMLButtonElement>("send-edit").disabled = !length || length > 2000
   $("title").textContent = view === "history" ? t.history : view === "settings" ? t.settings : view === 'tools' ? t.tools : ""
-  input.placeholder = attachment ? t.askAboutImage : chat.messages.length ? t.followUp : t.ask
+  const editingImage = view === 'tools' && !!$('view-tools').querySelector('canvas')
+  const send = $<HTMLButtonElement>('send-attachment')
+  send.hidden = !attachment || view !== 'chat'
+  send.textContent = t.sendImage
+  send.disabled = offline || chat.busy || sending || length > 2000
+  send.onclick = ask
+  const direct = document.querySelector<HTMLButtonElement>('#send-image')
+  if (direct) direct.disabled = send.disabled
+  input.placeholder = attachment || editingImage ? t.askAboutImage : chat.messages.length ? t.followUp : t.ask
   const quiet = expanded || input.value || attachment
   // In the compact bar a pending update takes the place of the key hints.
   const updateButton = () => {
@@ -346,7 +371,9 @@ function drawTools() {
       for (const source of sources) {
         const choose = media.appendChild(el('button','button',source.name))
         choose.appendChild(Object.assign(el('img'),{src:source.data}))
-        choose.onclick = () => editImage(media,source,applyImage)
+        choose.onclick = () => editImage(media,source,applyImage).then(() => {
+          if (media.isConnected) { root.scrollTop = 0; updateChrome(); input.focus() }
+        }).catch(() => { status.textContent = t.actionFailed })
         if (sources.length === 1) choose.click()
       }
     }
@@ -361,13 +388,14 @@ function drawTools() {
   }
 }
 
-async function applyImage(blob: Blob) {
+async function applyImage(blob: Blob, send: boolean) {
   const id = chat.id
   const image = await readImage(blob)
   if (view !== 'tools' || id !== chat.id) return
   attach(image)
   setView('chat')
   input.focus()
+  if (send) ask()
 }
 
 $('tools').onmousedown = event => event.preventDefault()
@@ -379,7 +407,7 @@ api.onCapture(() => $('capture-screen')?.click())
 
 function ask() {
   const text = input.value.trim()
-  if (editDraft === null && text.startsWith('/')) {
+  if (!attachment && editDraft === null && text.startsWith('/')) {
     const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text)
     if (match && runCommand(match[1]!,match[2] ?? '')) return
     if (view === 'tools') return
@@ -806,7 +834,8 @@ historySearch.addEventListener("keydown", async (event) => {
 input.addEventListener("input", () => {
   saveDrafts()
   recallIndex = -1
-  if (editDraft === null && /^\/[^\s]*$/.test(input.value)) setView('tools')
+  if (view === 'tools' && $('view-tools').querySelector('canvas')) return updateChrome()
+  if (!attachment && editDraft === null && /^\/[^\s]*$/.test(input.value)) setView('tools')
   else if (view === 'tools' && !$('view-tools').querySelector('canvas')) drawTools()
   updateChrome()
 })
@@ -847,12 +876,14 @@ window.addEventListener("drop", async (event) => {
     const data = await collage(files)
     await editImage(root,{name:'',data},applyImage)
     if (root.isConnected && !input.value) input.value = t.prompts.compare
+    updateChrome()
   } catch { root.textContent = t.actionFailed }
 })
 input.addEventListener("keydown", (event) => {
   if (event.isComposing || (event.key === "Enter" && event.shiftKey)) return
   if (event.key === 'Enter' && view === 'tools' && $('view-tools').querySelector('canvas')) {
     event.preventDefault()
+    if (!event.repeat) $('send-image')?.click()
     return
   }
   if (event.key === 'Tab' && view === 'tools' && input.value.startsWith('/')) {
@@ -950,6 +981,7 @@ api.onAnswer(({ id, index, answer }) => {
     existing.node.querySelector(".dots")?.remove()
     finishMessage(existing.node, target)
     existing.json = JSON.stringify(target)
+    waitingSince = 0
     const next = queue.shift()
     if (next && !offline) {
       sending = true
@@ -961,6 +993,7 @@ api.onAnswer(({ id, index, answer }) => {
   const root = existing.node.querySelector<HTMLDivElement>(".answer")
   const previous = target.blocks
   Object.assign(target, answer)
+  if (!previous.length) showPending()
   if (root && target.blocks.length) {
     renderBlocks(target.blocks, root, previous)
   } else {

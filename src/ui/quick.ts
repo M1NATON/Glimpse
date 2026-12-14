@@ -11,12 +11,25 @@ const result = document.querySelector('output')!
 const hint = document.querySelector('small')!
 const button = document.querySelector<HTMLButtonElement>('#send')!
 const close = document.querySelector<HTMLButtonElement>('#close')!
+const modes = document.querySelector('nav')!
+const instruction = document.querySelector('#instruction span')!
+const language = document.querySelector('select')!
+let mode: keyof typeof t.modes = 'ask'
+language.onchange = () => preview()
+function query() {
+  const prefix = mode === 'translate' ? `${t.translateTo} ${language.value}` : instruction.textContent
+  return `${prefix}\n${input.value.trim()}`
+}
 function preview() {
+  instruction.textContent = mode === 'ask' ? t.quickPrompt : mode === 'translate' ? t.translateTo : t.prompts[mode]
+  language.hidden = mode !== 'translate'
+  for (const item of modes.children) item.setAttribute('aria-pressed', String((item as HTMLElement).dataset.mode === mode))
+  const tooLong = query().length > 2000
   input.hidden = false
   result.hidden = true
-  button.disabled = !input.value.trim() || input.value.length > 2000
+  button.disabled = !input.value.trim() || tooLong
   button.textContent = t.quickSend
-  hint.textContent = input.value.length > 2000 ? t.quickLong : t.quickHint
+  hint.textContent = tooLong ? t.quickLong : t.quickHint
 }
 input.oninput = preview
 close.onclick = () => window.quick.close()
@@ -28,7 +41,7 @@ button.onclick = () => {
   result.textContent = t.waiting
   hint.textContent = 'Esc · ' + t.close
   button.hidden = true
-  window.quick.ask(input.value.trim())
+  window.quick.ask(query())
 }
 window.onkeydown = event => {
   if (event.key === 'Escape') window.quick.close()
@@ -44,7 +57,14 @@ window.quick.listen(state => {
     close.title = t.close
     input.placeholder = t.quickPaste
     input.setAttribute('aria-label', t.quickTitle)
-    input.value = state.selection ? t.quickPrompt + '\n' + state.selection : ''
+    input.value = state.selection
+    language.setAttribute('aria-label', t.translateTo)
+    for (const key of Object.keys(t.modes) as (keyof typeof t.modes)[]) {
+      const action = modes.appendChild(document.createElement('button'))
+      action.dataset.mode = key
+      action.textContent = t.modes[key]
+      action.onclick = () => { mode = key; preview(); input.focus() }
+    }
     preview()
     input.focus()
     input.setSelectionRange(0, 0)

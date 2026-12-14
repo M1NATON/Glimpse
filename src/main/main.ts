@@ -335,7 +335,17 @@ function setLaunchAtLogin(enabled: boolean) {
   fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Glimpse\nExec="${exec}" --hidden\nX-GNOME-Autostart-enabled=true\n`)
 }
 
+let appliedBlur: boolean | undefined
 function applySettings(s: SettingsValue): ShownSettings {
+  if (win && appliedBlur !== s.blurBackground) {
+    try {
+      if (isMac) win.setVibrancy(s.blurBackground ? 'under-window' : null)
+      if (process.platform === 'win32' && Number(os.release().split('.')[2]) >= 22621) {
+        win.setBackgroundMaterial(s.blurBackground ? 'acrylic' : 'none')
+      }
+      appliedBlur = s.blurBackground
+    } catch { console.warn('[Glimpse] System blur unavailable') }
+  }
   if (!backgroundTest) {
     globalShortcut.unregisterAll()
     const main = registerShortcut(s.shortcut)

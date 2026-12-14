@@ -43,7 +43,7 @@ export async function collage(files: File[]) {
   return canvas.toDataURL('image/jpeg',0.93)
 }
 
-export async function editImage(root: HTMLElement, source: Capture, apply: (blob: Blob) => void) {
+export async function editImage(root: HTMLElement, source: Capture, apply: (blob: Blob, send: boolean) => Promise<void>) {
   const img = el('img')
   img.src = source.data
   await img.decode()
@@ -57,7 +57,11 @@ export async function editImage(root: HTMLElement, source: Capture, apply: (blob
   }
   reset()
   const toolbar = el('div','tool-grid')
-  root.replaceChildren(toolbar,canvas)
+  const preview = el('div','image-preview')
+  preview.append(canvas)
+  const actions = el('div','tool-grid image-actions')
+  const hint = el('div','setting-help',t.reviewImage)
+  root.replaceChildren(toolbar,preview,hint,actions)
   let mode = 'crop'
   for (const key of ['crop','blur','box','arrow'] as const) {
     const button = toolbar.appendChild(el('button','button',t[key]))
@@ -68,9 +72,31 @@ export async function editImage(root: HTMLElement, source: Capture, apply: (blob
     if (mode === key) button.click()
   }
   toolbar.appendChild(el('button','button',t.resetImage)).onclick = reset
-  toolbar.appendChild(el('button','button',t.apply)).onclick = () => canvas.toBlob(blob => {
-    if (blob && root.isConnected) apply(blob)
-  })
+  for (const key of ['ocr','translate'] as const) {
+    const shortcut = actions.appendChild(el('button','button',key === 'ocr' ? 'OCR' : t.modes.translate))
+    shortcut.title = t.prompts[key]
+    shortcut.onclick = () => {
+      const field = document.querySelector<HTMLTextAreaElement>('#input')!
+      field.value = t.prompts[key] + (field.value ? '\n' + field.value : '')
+      field.dispatchEvent(new Event('input'))
+      field.focus()
+    }
+  }
+  for (const send of [false,true]) {
+    const button = actions.appendChild(el('button',send ? 'button primary' : 'button',send ? t.sendImage : t.attachOnly))
+    button.id = send ? 'send-image' : 'attach-only'
+    button.onclick = () => {
+      if (root.inert) return
+      root.inert = true
+      canvas.toBlob(async blob => {
+        try {
+          if (!blob) throw new Error()
+          if (root.isConnected) await apply(blob,send)
+        } catch { hint.textContent = t.actionFailed }
+        finally { root.inert = false }
+      }, 'image/jpeg', .95)
+    }
+  }
   const point = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect()
     return [Math.round(canvas.width*Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))), Math.round(canvas.height*Math.min(1,Math.max(0,(e.clientY-r.top)/r.height)))] as const

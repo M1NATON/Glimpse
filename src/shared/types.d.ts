@@ -18,6 +18,7 @@ export interface Settings {
   theme: Theme
   accent: string
   fontSize: number
+  blurBackground: boolean
   opacity: number
   radius: number
   width: number
@@ -141,4 +142,4 @@ export type PageResult =
   | { unchanged: true }
   | { blocked: true }
   | { found: false }
-  | { found: true; md: string; sources: Source[]; expanding: boolean; busy: boolean }
+  | { found: true; rebuilt?: boolean; md: string; sources: Source[]; expanding: boolean; busy: boolean }

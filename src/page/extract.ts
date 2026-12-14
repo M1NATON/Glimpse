@@ -25,14 +25,16 @@ window.__askGoogle = (latest, force) => {
   observedTurn = undefined
   window.__askObserver?.disconnect()
   // A gallery can be the entire answer. Google can reuse the last turn in place.
-  if (turns.length < latest) {
-    const previous = window.__askPreviousTurn
-    if (turns.length !== latest - 1 || !previous) return { found: false }
+  const previous = window.__askPreviousTurn
+  const rebuilt = turns.length < latest && !previous
+  let skipPrefix = ''
+  if (turns.length < latest && previous) {
+    if (turns.length < latest - 1 && previous.node.isConnected) return { found: false }
     const current = root.innerText.trim()
     const changedImage = [...root.querySelectorAll('img')].some(img =>
       img.naturalWidth >= 150 && img.currentSrc.startsWith('data:image/') && !previous.images.includes(img.currentSrc))
-    if (!changedImage && (!current || previous.text === current || (previous.node === root &&
-      previous.text && (current.includes(previous.text) || previous.text.includes(current))))) return { found: false }
+    if (!changedImage && (!current || previous.text === current)) return { found: false }
+    if (previous.node === root && previous.text && current.startsWith(previous.text)) skipPrefix = previous.text
   }
 
   const expand = document.querySelector<HTMLElement>('[aria-controls="m-x-content"][aria-expanded="false"]')
@@ -148,6 +150,18 @@ window.__askGoogle = (latest, force) => {
   walk(root, 0)
   flush()
 
+  // When the same container gets another paragraph, exclude the old paragraphs.
+  if (skipPrefix) {
+    const old = skipPrefix.replace(/\s+/g, ' ')
+    let prefix = ''
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i] as { t?: string }
+      if (!block.t) break
+      prefix = (prefix + ' ' + block.t.replace(/<\/?(?:b|i|code)>/g, '')).trim().replace(/\s+/g, ' ')
+      if (prefix === esc(old)) { blocks.splice(0, i + 1); break }
+    }
+  }
+
   // Google embeds its answer's pictures as data URLs; keep a few, after the first paragraph.
   const plain = (html: string) => new DOMParser().parseFromString(html, "text/html").body.textContent ?? ""
   const images = [...root.querySelectorAll("img")]
@@ -176,7 +190,7 @@ window.__askGoogle = (latest, force) => {
     window.__askObserver ??= new MutationObserver(() => { observedTurn = undefined })
     window.__askObserver.observe(root, { subtree: true, childList: true, characterData: true, attributes: true })
   }
-  return { found: true, md: blocks.length ? JSON.stringify(blocks) : "", sources, expanding: !!expand, busy }
+  return { found: true, rebuilt, md: blocks.length ? JSON.stringify(blocks) : "", sources, expanding: !!expand, busy }
 }
 
 // Types a follow-up into the AI Mode box; returns the turn count before sending.

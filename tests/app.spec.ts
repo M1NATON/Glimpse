@@ -82,7 +82,11 @@ test('quick peek previews a synthetic selection and answers outside the main cha
     await openQuick(null, {uiLanguage:'en',language:'en'}, 'Example selection')
   })
   const popup = await opened
-  await expect(popup.locator('textarea')).toHaveValue(/Example selection/)
+  await expect(popup.locator('textarea')).toHaveValue('Example selection')
+  await popup.getByRole('button',{name:'Translate', exact:true}).click()
+  await expect(popup.locator('select')).toHaveValue('Русский')
+  await popup.getByRole('button',{name:'Ask',exact:true}).click()
+  await expect(popup.locator('textarea')).toHaveValue('Example selection')
   expect(await googleWindows()).toBe(1)
   await popup.locator('textarea').press('Enter')
   await expect(popup.locator('output')).toHaveText('Short answer')
@@ -161,6 +165,41 @@ test('quick actions preview selected text and custom templates without sending',
   await expect(page.locator('.question')).toHaveCount(0)
 })
 
+test('image editor sends the preview with its question only after confirmation', async () => {
+  await app.evaluate(({session}) => {
+    session.fromPartition('persist:google').protocol.handle('https', () => new Response(`
+      <textarea></textarea><button aria-label="Send">Send</button>
+      <script>
+        const box = document.querySelector('textarea')
+        box.onpaste = event => {
+          const file = event.clipboardData.files[0]
+          if (file.size) box.setAttribute('aria-label', file.name)
+        }
+        document.querySelector('button').onclick = () => {
+          const turn = document.createElement('div')
+          turn.dataset.scopeId = 'turn'
+          turn.textContent = box.getAttribute('aria-label') + ' / ' + box.value
+          box.value = ''
+          box.before(turn)
+        }
+      </script>`, {headers:{'Content-Type':'text/html'}}))
+  })
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    const files = new DataTransfer()
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!)))
+    for (const name of ['a.png','b.png']) files.items.add(new File([blob],name,{type:'image/png'}))
+    window.dispatchEvent(new DragEvent('drop',{dataTransfer:files}))
+  })
+  await expect(page.locator('#send-image')).toBeVisible()
+  await page.locator('#input').fill('What is this?')
+  expect(await googleWindows()).toBe(0)
+  await page.locator('#send-image').click()
+  await expect(page.locator('.answer')).toHaveText('glimpse-image.jpeg / What is this?')
+  await expect(page.locator('.question-image')).toHaveCount(1)
+  await expect(page.locator('#card')).not.toHaveClass(/busy/)
+})
+
 test('quick actions crop a synthetic comparison before attaching', async () => {
   await page.evaluate(async () => {
     const canvas = document.createElement('canvas')
@@ -182,7 +221,10 @@ test('quick actions crop a synthetic comparison before attaching', async () => {
   await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2)
   await page.mouse.up()
   await expect(canvas).not.toHaveAttribute('width','1600')
-  await page.getByRole('button',{name:'Attach',exact:true}).click()
+  await expect(page.locator('#send-image')).toBeVisible()
+  await expect(page.locator('#capture-screen')).toBeHidden()
+  await page.getByRole('button',{name:'Attach only',exact:true}).click()
+  await expect(page.locator('#send-attachment')).toBeVisible()
   await expect(page.locator('#attachment img')).toBeVisible()
   await expect(page.locator('#input')).toHaveValue('Compare these items')
   await expect(page.locator('.question')).toHaveCount(0)
@@ -790,6 +832,30 @@ test("ten consecutive questions wait for Send and handle replaced turns", async 
   }
   await expect(page.locator('.message')).toHaveCount(20)
   await expect(page.locator('body')).toHaveAttribute('data-received', '18')
+})
+
+test('a follow-up after navigation ignores the old turn and accepts its replacement', async () => {
+  await localConversation(`
+    if (location.pathname === '/followup') {
+      setTimeout(() => document.querySelector('[data-scope-id=turn]').textContent = 'Paris', 2100)
+    }
+    send.disabled = false
+    send.onclick = () => location.assign('/followup')
+  `)
+  await submitQuestion(2)
+  await expect(page.locator('#pending')).toContainText('Waiting for Google')
+  await expect(page.locator('.answer')).toHaveText(['Answer 1','Paris'])
+  await expect(page.locator('#card')).not.toHaveClass(/busy/)
+})
+
+test('only fresh paragraphs appear when a follow-up extends the same turn', async () => {
+  await localConversation(`
+    send.disabled = false
+    send.onclick = () => document.querySelector('[data-scope-id=turn]').insertAdjacentHTML('beforeend','<p>Paris</p>')
+  `)
+  await submitQuestion(2)
+  await expect(page.locator('.answer')).toHaveText(['Answer 1','Paris'])
+  await expect(page.locator('#card')).not.toHaveClass(/busy/)
 })
 
 test("a slow acknowledgement does not duplicate the follow-up", async () => {

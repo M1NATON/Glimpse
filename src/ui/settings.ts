@@ -136,6 +136,7 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
   picker.addEventListener("change", () => update({ accent: picker.value }))
   swatches.appendChild(picker)
   row(lookRows, t.accent, swatches)
+  row(lookRows, t.blurBackground, toggle('blurBackground'), t.blurNote)
   row(lookRows, t.opacity, range("opacity", 0.3, 1, 0.02, (v) => Math.round(v * 100) + "%"))
   row(lookRows, t.radius, range("radius", 0, 34, 1, (v) => v + "px"))
   row(lookRows, t.fontSize, range("fontSize", 12, 18, 1, (v) => v + "px"))
@@ -174,12 +175,13 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
   row(behavior, t.launchAtLogin, toggle("launchAtLogin"))
   row(behavior, t.saveHistory, toggle("saveHistory"))
 
-  const templates = section(t.templates)
+  const templates = section(t.templateTitle)
+  templates.append(el('div','setting-help',t.templates))
   const editor = Object.assign(el('textarea','history-search'), { id:'templates', rows:4, maxLength:10000, placeholder:'/review Review {text}', value:s.templates })
   const save = templates.appendChild(el('button','button',t.save))
-  templates.prepend(editor)
+  save.before(editor)
   save.onclick = () => update({templates:editor.value})
-  const archives = section(t.backup)
+  const archives = section(t.backupTitle).appendChild(el('div','actions'))
   const status = el('div')
   for (const importing of [false,true]) {
     const button = archives.appendChild(el('button','button',importing ? t.restoreBackup : t.backup))
@@ -220,6 +222,6 @@ export function buildSettings(container: HTMLElement, context: SettingsContext, 
   if (context.homepage) {
     const link = el("button", "button", t.source + " ↗")
     link.addEventListener("click", () => window.glimpse.openExternal(context.homepage))
-    about.appendChild(link)
+    about.appendChild(el('div','actions')).appendChild(link)
   }
 }

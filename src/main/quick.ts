@@ -45,7 +45,7 @@ export async function openQuick(main: BrowserWindow | null, settings: Settings, 
   const area = screen.getDisplayNearestPoint(cursor).workArea
   const text = fixture ?? await selection(main).catch(() => '')
   if (id !== generation) return
-  const width = Math.min(376, area.width), height = Math.min(216, area.height)
+  const width = Math.min(406, area.width), height = Math.min(292, area.height)
   const place = (pos: number, start: number, span: number, size: number) =>
     pos + 14 + size <= start + span ? pos + 14 : Math.max(start, pos - size - 10)
   const win = popup = new BrowserWindow({
