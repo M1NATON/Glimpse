@@ -20,8 +20,13 @@ const savedChat = {
 }
 
 async function launch(...extra: string[]) {
-  const background = test.info().project.name === "background"
-  if (background) extra.push("--background-test")
+  const { tags } = test.info()
+  const background = !tags.includes('@desktop')
+  if (background) {
+    extra.push('--background-test')
+    // Avoid starting a real navigation before localConversation installs its handler.
+    if (!tags.includes('@warmup')) extra.push('--hidden')
+  }
   app = await electron.launch({ args: [root, `--user-data-dir=${dataDir}`, "--force-device-scale-factor=1", ...extra] })
   page = await app.firstWindow()
   await expect(page.locator("#input")).toBeVisible()
@@ -225,7 +230,8 @@ test("the Google page is not opened before the bar is shown", { tag: "@desktop" 
   await expect.poll(googleWindows).toBe(1)
 })
 
-test("the Google page is dropped after the bar has been hidden for a while", async () => {
+test("the Google page is dropped after the bar has been hidden for a while", { tag: '@warmup' }, async () => {
+  expect(await googleWindows()).toBe(1)
   await hurryLongTimers()
   await page.keyboard.press("Escape")
   await expect.poll(isVisible).toBe(false)
@@ -241,7 +247,8 @@ test("showing the bar again before the pause ends keeps the Google page", { tag:
 })
 
 // The question must not reach Google: its session's requests are blocked, so only the opening is checked.
-test("a question after the page was dropped opens it again", async () => {
+test("a question after the page was dropped opens it again", { tag: '@warmup' }, async () => {
+  expect(await googleWindows()).toBe(1)
   await app.evaluate(({ session }) => {
     session.fromPartition("persist:google").webRequest.onBeforeRequest((_details, callback) => callback({ cancel: true }))
   })
@@ -271,6 +278,7 @@ test("a broken settings file falls back to defaults", async () => {
 
 // Keep the entire conversation local, including the first navigation.
 async function localConversation(script: string) {
+  expect(await googleWindows()).toBe(0)
   await app.evaluate(({ session }, script) => {
     session.fromPartition("persist:google").protocol.handle("https", () => new Response(`
       <div data-scope-id="turn">Answer 1</div>
@@ -281,6 +289,7 @@ async function localConversation(script: string) {
       </script>`, { headers: { "Content-Type": "text/html; charset=utf-8" } }))
   }, script)
   await submitQuestion(1)
+  await expect(page.locator('.question')).toHaveText('Question 1')
   await expect(page.locator(".answer").last()).toHaveText("Answer 1")
   await expect(page.locator("#card")).not.toHaveClass(/busy/)
 }

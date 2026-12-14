@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url'
 
 test('logo preview renders three icons at tray size',async()=>{
   const dir=mkdtempSync(path.join(tmpdir(),'glimpse-logo-'))
-  const app=await _electron.launch({args:['.',`--user-data-dir=${dir}`,'--background-test']})
+  const app=await _electron.launch({args:['.',`--user-data-dir=${dir}`,'--background-test','--hidden']})
   try {
     const page=await app.firstWindow()
     await page.goto(pathToFileURL(path.resolve('docs/logo-preview.html')).href)
@@ -31,21 +31,20 @@ test('logo preview renders three icons at tray size',async()=>{
     for (const theme of ['', 'accent', 'dark']) {
       await page.locator(`[data-theme="${theme}"]`).evaluate((button: HTMLElement) => button.click())
       await expect(page.locator('section')).toHaveClass(theme)
-      const silhouettes = new Set<string>()
-      for (const icon of await tray.all()) {
-      const png=await icon.screenshot()
-      const map=await app.evaluate(({nativeImage},data)=>{
-        const bytes=nativeImage.createFromDataURL(data).resize({width:16,height:16}).toBitmap()
-        return Array.from({length:16},(_,y)=>Array.from({length:16},(_,x)=>{
-          const p=(y*16+x)*4
-          const [b,g,r]=bytes.slice(p,p+3)
-          return Math.max(r,g,b)-Math.min(r,g,b)>70?'*': ' .:+#'[Math.floor((r+g+b)/154)]
-        }).join('')).join('\n')
-      },'data:image/png;base64,'+png.toString('base64'))
-      expect(new Set(map.replace(/\n/g,'')).size).toBeGreaterThan(2)
-      silhouettes.add(map)
-      }
-      expect(silhouettes.size).toBe(3)
+      // Hidden windows under Xvfb may never produce the stable frames screenshot() needs.
+      const icons = await tray.evaluateAll(images => images.map(element => {
+        const img = element as HTMLImageElement
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 16
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = getComputedStyle(img.parentElement!).backgroundColor
+        ctx.fillRect(0, 0, 16, 16)
+        ctx.filter = getComputedStyle(img).filter
+        ctx.drawImage(img, 0, 0, 16, 16)
+        return Array.from(ctx.getImageData(0, 0, 16, 16).data.filter((_, i) => i % 4 === 1))
+      }))
+      for (const pixels of icons) expect(Math.max(...pixels) - Math.min(...pixels)).toBeGreaterThan(45)
+      expect(new Set(icons.map(pixels => pixels.join(','))).size).toBe(3)
     }
   } finally {await app.close();rmSync(dir,{recursive:true,force:true})}
 })
